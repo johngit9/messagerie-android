@@ -115,7 +115,8 @@ class ListeVM : ViewModel() {
             val vueEffective = if (q.isNotBlank() && (f.vue == Vue.NonLus || f.vue == Vue.ATraiter)) Vue.Toutes else f.vue
             l = when (vueEffective) {
                 Vue.ATraiter -> l.filter { e.aTraiter(it) && !e.estArchivee(it) && !e.estSpam(it) && horsVacances(it) }
-                Vue.NonLus -> l.filter { (e.estNonLue(it) || it.cle == derniereOuverte) && !e.estArchivee(it) && !e.estSpam(it) && horsVacances(it) }
+                // Statuts WhatsApp : jamais comptés comme non lus (restent dans « Toutes »)
+                Vue.NonLus -> l.filter { ((e.estNonLue(it) && !it.estStatuts) || it.cle == derniereOuverte) && !e.estArchivee(it) && !e.estSpam(it) && horsVacances(it) }
                 Vue.Toutes -> l.filter { !e.estArchivee(it) && !e.estSpam(it) }
                 Vue.Archivees -> l.filter { e.estArchivee(it) && !e.estSpam(it) }
                 Vue.Spam -> l.filter { e.estSpam(it) }

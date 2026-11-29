@@ -82,8 +82,11 @@ data class Etat(
     fun nombreNonLus(c: Conversation): Int { val d = luJusqua(c); return c.messages.count { !it.deMoi && it.date > d } }
     fun estForcee(c: Conversation) = etat(c).forcee == c.derniere
     fun estNonLue(c: Conversation) = estForcee(c) || nombreNonLus(c) > 0
-    /** Non-lus (messages) d'une messagerie, en option seulement Pro (true) ou Perso (false) ; archivées exclues. */
-    private fun compte(c: Conversation, pro: Boolean?) = if (vacances && pro != true && estPro(c)) false else true
+    /**
+     * Non-lus (messages) d'une messagerie, en option seulement Pro (true) ou Perso (false) ; archivées exclues.
+     * Les statuts WhatsApp ne comptent jamais : ni chiffre sur l'icône, ni notification « non lus », ni widget.
+     */
+    private fun compte(c: Conversation, pro: Boolean?) = if (c.estStatuts) false else if (vacances && pro != true && estPro(c)) false else true
     fun nombreMessagesNonLus(s: Source?, pro: Boolean? = null) =
         conversations.filter { (s == null || it.source == s) && (pro == null || estPro(it) == pro) && compte(it, pro) && !estArchivee(it) && !estSpam(it) }
             .sumOf { maxOf(nombreNonLus(it), if (estForcee(it)) 1 else 0) }
