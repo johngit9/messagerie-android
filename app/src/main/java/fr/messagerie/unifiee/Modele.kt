@@ -106,6 +106,19 @@ sealed class EtatSource {
 
 fun cleConv(source: Source, jid: String) = "${source.id}:$jid"
 
+/** Forme de comparaison d'une émoticône : sans teinte de peau ni sélecteurs de variation (👍, 👍️ et 👍🏽 sont la même). */
+fun cleEmoji(e: String): String = sansTeinte(e).filter { it.code != 0xFE0F && it.code != 0xFE0E }
+
+/** Sans teinte de peau : 👍🏽 → 👍. */
+fun sansTeinte(e: String): String = buildString {
+    var i = 0
+    while (i < e.length) {
+        val cp = e.codePointAt(i)
+        if (cp !in 0x1F3FB..0x1F3FF) appendCodePoint(cp)
+        i += Character.charCount(cp)
+    }
+}
+
 /** Réaction (émoji) posée sur un message, par un contact ou par vous. */
 data class Reaction(val cle: String, val cible: String, val conv: String, val emoji: String, val auteur: String, val deMoi: Boolean)
 

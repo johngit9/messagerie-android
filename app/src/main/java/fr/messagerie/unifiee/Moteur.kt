@@ -1080,6 +1080,19 @@ object Moteur {
                 else Matrix(cfg).retirerReaction(avant.salon, avant.idEnvoi)
                 archive.oublierReaction(avant.idEnvoi)
             }
+            // Retirer aussi la vôtre posée depuis une autre appli (Element officiel, téléphone…), seulement sur votre appui.
+            if (emoji == null) {
+                val salonM = salonDe(c)
+                // (pas les « réactions iPhone », qui sont de vrais SMS : clé en « #reaction »)
+                val miennes = archive.reactions(c.cle)[m.cle].orEmpty().filter { it.deMoi && it.cle.substringAfter(':').startsWith("$") && !it.cle.endsWith("#reaction") }
+                val visee = (avant?.emoji ?: miennes.firstOrNull()?.emoji)?.let { cleEmoji(it) }
+                for (r in miennes.filter { cleEmoji(it.emoji) == visee }) {
+                    if (salonM == null) break
+                    val ev = r.cle.substringAfter(':')
+                    if (c.source == Source.ELEMENT) Relais(cfg).retirerReaction(salonM, ev) else Matrix(cfg).retirerReaction(salonM, ev)
+                    archive.oublierReactionCle(r.cle)
+                }
+            }
             if (emoji == null) { archive.definirMaReaction(m.cle, null); _etat.update { it.copy(mesReactions = archive.datesMesReactions()) }; return@withContext null }
             var salon: String? = null; var id: String? = null
             if (reactionTransmissible(m, c)) {
