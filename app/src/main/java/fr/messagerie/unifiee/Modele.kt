@@ -131,9 +131,6 @@ object Teintes {
             0x1F481..0x1F483, 0x1F485..0x1F487, 0x1F574..0x1F575, 0x1F595..0x1F596, 0x1F645..0x1F647, 0x1F64B..0x1F64F,
             0x1F6B4..0x1F6B6, 0x1F918..0x1F91F, 0x1F930..0x1F939, 0x1F93C..0x1F93E, 0x1F9B5..0x1F9B6, 0x1F9B8..0x1F9B9,
             0x1F9CD..0x1F9CF, 0x1F9D1..0x1F9DD, 0x1FAC3..0x1FAC5, 0x1FAF0..0x1FAF6)) addAll(r)
-        // Plusieurs personnes : pas de teinte fiable sur toutes les versions d'Android.
-        removeAll(setOf(0x1F93C, 0x1F46F, 0x1F46A, 0x1F48F, 0x1F491))
-        remove(0x1F91D)   // 🤝 : teinte affichée seulement depuis Android 12L
     }
 
     private fun codes(e: String): List<Int> = buildList {
@@ -142,12 +139,21 @@ object Teintes {
     }
 
     /** Une seule personne ou main à colorer. */
-    fun possibles(e: String): Boolean = codes(e).count { it in bases } == 1
+    fun possibles(e: String): Boolean = codes(e).count { it in bases } == 1 && affichable(e)
+
+    /** Ce téléphone sait-il dessiner les couleurs de cette émoticône ? (🤝, couples… : Android récent seulement) */
+    private val affichables = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    private fun affichable(e: String): Boolean = affichables.getOrPut(e) {
+        runCatching { android.graphics.Paint().hasGlyph(colorer(toutes[1], e)) }.getOrDefault(true)
+    }
 
     fun appliquer(teinte: String, e: String): String {
         if (!possibles(e)) return e
+        return if (teinte.isEmpty()) sansTeinte(e) else colorer(teinte, e)
+    }
+
+    private fun colorer(teinte: String, e: String): String {
         val nu = sansTeinte(e)
-        if (teinte.isEmpty()) return nu
         return buildString {
             var apresBase = false
             for (cp in codes(nu)) {

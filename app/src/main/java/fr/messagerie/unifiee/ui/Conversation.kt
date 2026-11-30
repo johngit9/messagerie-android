@@ -1188,7 +1188,8 @@ private fun PastilleAuteur(nom: String) {
     }
 }
 
-private val emojisRapides = listOf("👍", "❤️", "😂", "😮", "😢", "🙏", "✅")
+private val emojisRapides = listOf("👍", "❤️", "😂", "😮", "😢", "🙏", "✅", "👀",
+    "🚀", "🎉", "🔥", "👏", "💪", "👌", "🤝")
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
@@ -1344,7 +1345,7 @@ private fun Bulle(
         modifier = modifier?.let { f -> { menu = false; f() } }, traduire = { menu = false; traduire() })
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun FeuilleMessage(m: Message, c: Conversation, monEmoji: String?, fermer: () -> Unit,
                            reagir: (String?) -> Unit, repondre: () -> Unit, copier: () -> Unit, selectionner: () -> Unit, supprimer: () -> Unit,
@@ -1362,7 +1363,9 @@ private fun FeuilleMessage(m: Message, c: Conversation, monEmoji: String?, ferme
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp)) {
             Text("Réagir", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 20.dp))
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            // Deux rangées de huit, le « + » en dernier
+            FlowRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(4.dp), maxItemsInEachRow = 8) {
                 emojisRapides.forEach { emoji ->
                     val choisi = monEmoji != null && cleEmoji(emoji) == cleEmoji(monEmoji)
                     Box(
