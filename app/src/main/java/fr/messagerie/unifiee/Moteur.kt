@@ -2102,7 +2102,9 @@ object Moteur {
             ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val canal = canalMessages(c.source)
         if (Build.VERSION.SDK_INT >= 26) runCatching { app.getSystemService(NotificationManager::class.java).deleteNotificationChannel("messages.${c.source.id}") }
+        // Un appui ouvre la conversation SUR le dernier message notifié
         val intent = Intent(app, MainActivity::class.java).putExtra("cle", c.cle)
+            .putExtra("message", msgs.filter { !it.deMoi }.maxByOrNull { it.date }?.cle)
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         val pi = PendingIntent.getActivity(app, c.cle.hashCode(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val moi = androidx.core.app.Person.Builder().setName("Vous").build()
@@ -2156,6 +2158,7 @@ object Moteur {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val intent = Intent(app, MainActivity::class.java).putExtra("cle", c.cle)
+            .putExtra("message", c.messages.lastOrNull { !it.deMoi }?.cle)
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         val pi = PendingIntent.getActivity(app, c.cle.hashCode(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = NotificationCompat.Builder(app, CANAL)

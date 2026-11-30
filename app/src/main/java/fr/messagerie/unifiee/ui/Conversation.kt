@@ -142,6 +142,7 @@ import fr.messagerie.unifiee.Moteur
 import fr.messagerie.unifiee.Ollama
 import fr.messagerie.unifiee.Source
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -337,6 +338,17 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
                 if (courant == m.cle && !rechercheOuverte) courant = null
             } }
         }
+    }
+
+    // Ouverte depuis une notification : on va au message notifié (conversation déjà affichée comprise)
+    val messageNotifie by fr.messagerie.unifiee.Raccourcis.messageDemande.collectAsState()
+    LaunchedEffect(messageNotifie, c.cle) {
+        val cleMessage = messageNotifie?.takeIf { it.first == c.cle }?.second ?: return@LaunchedEffect
+        // Historique pas encore lu : on l'attend, sinon l'affichage reviendrait en bas
+        kotlinx.coroutines.withTimeoutOrNull(3000) { androidx.compose.runtime.snapshotFlow { historique.any { it.cle == cleMessage } }.first { it } }
+        filOuvert = historique.firstOrNull { it.cle == cleMessage }?.fil?.takeIf { f -> historique.any { it.cle == f } }
+        allerAuMessage(cleMessage)
+        fr.messagerie.unifiee.Raccourcis.messageDemande.value = null
     }
 
     // Pièces jointes : photo / vidéo, fichier, contact. Rien ne part avant l'appui sur « Envoyer » de l'aperçu.

@@ -21,6 +21,9 @@ object Raccourcis {
     /** Appui sur une notification ou un widget « non lus » : résolu à l'ouverture de l'appli (voir MainActivity). */
     val nonLusDemandes = MutableStateFlow<NonLusDemandes?>(null)
 
+    /** Appui sur une notification de message : la conversation s'ouvre sur ce message (conversation, message). */
+    val messageDemande = MutableStateFlow<Pair<String, String>?>(null)
+
     /** Messagerie (null = toutes) et vue « Non lues » ou « Toutes » à afficher dans la liste. */
     data class FiltreDemande(val source: Source?, val nonLus: Boolean)
     /** Non-lus d'une messagerie (null = toutes) ; l'horodatage distingue deux appuis de suite. */
