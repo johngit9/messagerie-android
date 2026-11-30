@@ -1322,6 +1322,42 @@ object Moteur {
         }.getOrDefault(emptyList())
     }
 
+    /** Element : identifiant → nom affiché (accusés de lecture, liste du relais). Gardé sur ce téléphone. */
+    private val nomsElement by lazy {
+        java.util.concurrent.ConcurrentHashMap<String, String>().also { m ->
+            prefsNoms().all.forEach { (id, n) -> if (n is String) m[id] = n }
+        }
+    }
+    private fun prefsNoms() = app.getSharedPreferences("nomsElement", android.content.Context.MODE_PRIVATE)
+    @Volatile private var nomsElementLus = 0L
+    /** Numéro → nom du carnet pour les auteurs de réactions ("" = inconnu). */
+    private val nomsReactions = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    fun apprendreNomElement(id: String, nom: String) {
+        if (nomsElement.put(id, nom) != nom) prefsNoms().edit().putString(id, nom).apply()
+    }
+
+    /** Relit au plus une fois par heure les noms connus du relais (lecture seule). */
+    fun chargerNomsElement() {
+        if (!cfg.relaisConfigure || System.currentTimeMillis() - nomsElementLus < 3_600_000L) return
+        nomsElementLus = System.currentTimeMillis()
+        Relais(cfg).noms().forEach { (id, n) -> apprendreNomElement(id, n) }
+    }
+
+    /** Nom lisible de l'auteur d'une réaction : nom Element, ou nom du carnet si la messagerie ne donne qu'un numéro. */
+    fun nomReaction(auteur: String): String {
+        if (auteur.startsWith("@")) {
+            nomsElement[auteur]?.let { return it }
+            // Nom inconnu : seulement la partie courte de l'identifiant (@abc:serveur → ABC)
+            val court = auteur.drop(1).substringBefore(':')
+            return if (court.length <= 5) court.uppercase() else court
+        }
+        if (!estUnNumero(auteur)) return auteur
+        val chiffres = auteur.filter { it.isDigit() }
+        val numero = if (chiffres.startsWith("0")) "33" + chiffres.drop(1) else chiffres
+        return nomsReactions.getOrPut(numero) { nomContactTelephone(numero).orEmpty() }.ifEmpty { auteur }
+    }
+
     /** Nom d'un numéro dans les contacts du téléphone (lecture locale, rien n'est envoyé). */
     private fun nomContactTelephone(numero: String): String? {
         if (androidx.core.content.ContextCompat.checkSelfPermission(app, android.Manifest.permission.READ_CONTACTS) !=
