@@ -1080,6 +1080,19 @@ object Moteur {
                 else Matrix(cfg).retirerReaction(avant.salon, avant.idEnvoi)
                 archive.oublierReaction(avant.idEnvoi)
             }
+            // Retirer aussi la vôtre posée depuis une autre appli (Element officiel, téléphone…), seulement sur votre appui.
+            if (emoji == null) {
+                val salonM = salonDe(c)
+                // (pas les « réactions iPhone », qui sont de vrais SMS : clé en « #reaction »)
+                val miennes = archive.reactions(c.cle)[m.cle].orEmpty().filter { it.deMoi && it.cle.substringAfter(':').startsWith("$") && !it.cle.endsWith("#reaction") }
+                val visee = (avant?.emoji ?: miennes.firstOrNull()?.emoji)?.let { cleEmoji(it) }
+                for (r in miennes.filter { cleEmoji(it.emoji) == visee }) {
+                    if (salonM == null) break
+                    val ev = r.cle.substringAfter(':')
+                    if (c.source == Source.ELEMENT) Relais(cfg).retirerReaction(salonM, ev) else Matrix(cfg).retirerReaction(salonM, ev)
+                    archive.oublierReactionCle(r.cle)
+                }
+            }
             if (emoji == null) { archive.definirMaReaction(m.cle, null); _etat.update { it.copy(mesReactions = archive.datesMesReactions()) }; return@withContext null }
             var salon: String? = null; var id: String? = null
             if (reactionTransmissible(m, c)) {
@@ -1307,6 +1320,42 @@ object Moteur {
             }
             l.distinctBy { it.first + "|" + it.second.filter { c -> c.isDigit() } }
         }.getOrDefault(emptyList())
+    }
+
+    /** Element : identifiant → nom affiché (accusés de lecture, liste du relais). Gardé sur ce téléphone. */
+    private val nomsElement by lazy {
+        java.util.concurrent.ConcurrentHashMap<String, String>().also { m ->
+            prefsNoms().all.forEach { (id, n) -> if (n is String) m[id] = n }
+        }
+    }
+    private fun prefsNoms() = app.getSharedPreferences("nomsElement", android.content.Context.MODE_PRIVATE)
+    @Volatile private var nomsElementLus = 0L
+    /** Numéro → nom du carnet pour les auteurs de réactions ("" = inconnu). */
+    private val nomsReactions = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    fun apprendreNomElement(id: String, nom: String) {
+        if (nomsElement.put(id, nom) != nom) prefsNoms().edit().putString(id, nom).apply()
+    }
+
+    /** Relit au plus une fois par heure les noms connus du relais (lecture seule). */
+    fun chargerNomsElement() {
+        if (!cfg.relaisConfigure || System.currentTimeMillis() - nomsElementLus < 3_600_000L) return
+        nomsElementLus = System.currentTimeMillis()
+        Relais(cfg).noms().forEach { (id, n) -> apprendreNomElement(id, n) }
+    }
+
+    /** Nom lisible de l'auteur d'une réaction : nom Element, ou nom du carnet si la messagerie ne donne qu'un numéro. */
+    fun nomReaction(auteur: String): String {
+        if (auteur.startsWith("@")) {
+            nomsElement[auteur]?.let { return it }
+            // Nom inconnu : seulement la partie courte de l'identifiant (@abc:serveur → ABC)
+            val court = auteur.drop(1).substringBefore(':')
+            return if (court.length <= 5) court.uppercase() else court
+        }
+        if (!estUnNumero(auteur)) return auteur
+        val chiffres = auteur.filter { it.isDigit() }
+        val numero = if (chiffres.startsWith("0")) "33" + chiffres.drop(1) else chiffres
+        return nomsReactions.getOrPut(numero) { nomContactTelephone(numero).orEmpty() }.ifEmpty { auteur }
     }
 
     /** Nom d'un numéro dans les contacts du téléphone (lecture locale, rien n'est envoyé). */
@@ -2053,7 +2102,9 @@ object Moteur {
             ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val canal = canalMessages(c.source)
         if (Build.VERSION.SDK_INT >= 26) runCatching { app.getSystemService(NotificationManager::class.java).deleteNotificationChannel("messages.${c.source.id}") }
+        // Un appui ouvre la conversation SUR le dernier message notifié
         val intent = Intent(app, MainActivity::class.java).putExtra("cle", c.cle)
+            .putExtra("message", msgs.filter { !it.deMoi }.maxByOrNull { it.date }?.cle)
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         val pi = PendingIntent.getActivity(app, c.cle.hashCode(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val moi = androidx.core.app.Person.Builder().setName("Vous").build()
@@ -2107,6 +2158,7 @@ object Moteur {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val intent = Intent(app, MainActivity::class.java).putExtra("cle", c.cle)
+            .putExtra("message", c.messages.lastOrNull { !it.deMoi }?.cle)
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         val pi = PendingIntent.getActivity(app, c.cle.hashCode(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = NotificationCompat.Builder(app, CANAL)

@@ -56,6 +56,7 @@ open class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         cleDemandee.value = intent?.getStringExtra("cle")
+        lireMessage(intent)
         lireRaccourci(intent)
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -75,7 +76,16 @@ open class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         intent.getStringExtra("cle")?.let { cleDemandee.value = it }
+        lireMessage(intent)
         lireRaccourci(intent)
+    }
+
+    /** Message notifié : extra retiré pour ne pas y revenir si l'activité est recréée. */
+    private fun lireMessage(i: Intent?) {
+        val cle = i?.getStringExtra("cle") ?: return
+        val message = i.getStringExtra("message")
+        i.removeExtra("message")
+        Raccourcis.messageDemande.value = message?.let { cle to it }
     }
 
     /** Raccourci « messagerie » de l'icône : ouvre la liste filtrée sur cette messagerie. */

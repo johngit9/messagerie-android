@@ -102,6 +102,9 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import fr.messagerie.unifiee.Lecteur
 import fr.messagerie.unifiee.MaReaction
 import fr.messagerie.unifiee.Reaction
+import fr.messagerie.unifiee.Teintes
+import fr.messagerie.unifiee.cleEmoji
+import fr.messagerie.unifiee.sansTeinte
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -139,6 +142,7 @@ import fr.messagerie.unifiee.Moteur
 import fr.messagerie.unifiee.Ollama
 import fr.messagerie.unifiee.Source
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -334,6 +338,17 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
                 if (courant == m.cle && !rechercheOuverte) courant = null
             } }
         }
+    }
+
+    // Ouverte depuis une notification : on va au message notifié (conversation déjà affichée comprise)
+    val messageNotifie by fr.messagerie.unifiee.Raccourcis.messageDemande.collectAsState()
+    LaunchedEffect(messageNotifie, c.cle) {
+        val cleMessage = messageNotifie?.takeIf { it.first == c.cle }?.second ?: return@LaunchedEffect
+        // Historique pas encore lu : on l'attend, sinon l'affichage reviendrait en bas
+        kotlinx.coroutines.withTimeoutOrNull(3000) { androidx.compose.runtime.snapshotFlow { historique.any { it.cle == cleMessage } }.first { it } }
+        filOuvert = historique.firstOrNull { it.cle == cleMessage }?.fil?.takeIf { f -> historique.any { it.cle == f } }
+        allerAuMessage(cleMessage)
+        fr.messagerie.unifiee.Raccourcis.messageDemande.value = null
     }
 
     // Pièces jointes : photo / vidéo, fichier, contact. Rien ne part avant l'appui sur « Envoyer » de l'aperçu.
@@ -1173,7 +1188,8 @@ private fun PastilleAuteur(nom: String) {
     }
 }
 
-private val emojisRapides = listOf("👍", "❤️", "😂", "😮", "😢", "🙏", "✅")
+private val emojisRapides = listOf("👍", "❤️", "😂", "😮", "😢", "🙏", "✅", "👀",
+    "🚀", "🎉", "🔥", "👏", "💪", "👌", "🤝")
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
@@ -1271,9 +1287,17 @@ private fun Bulle(
         // Réactions de tous (contacts et vous, y compris depuis les applis officielles) : emoji → auteurs
         val autres = reactions.filter { !it.deMoi }.distinctBy { it.auteur + it.emoji }
         if (autres.isNotEmpty() || monEmoji != null) {
-            val auteurs = LinkedHashMap<String, MutableList<String>>()
-            if (monEmoji != null) auteurs.getOrPut(monEmoji) { ArrayList() }.add("Vous")
-            autres.forEach { auteurs.getOrPut(it.emoji) { ArrayList() }.add(it.auteur) }
+            // Variantes d'une même émoticône (FE0F, teinte de peau) regroupées ; la forme la plus utilisée est affichée
+            // et renvoyée au toucher, pour que les autres applis regroupent aussi.
+            val parCle = LinkedHashMap<String, MutableList<Pair<String, String>>>()
+            if (monEmoji != null) parCle.getOrPut(cleEmoji(monEmoji)) { ArrayList() }.add(monEmoji to "Vous")
+            autres.forEach { parCle.getOrPut(cleEmoji(it.emoji)) { ArrayList() }.add(it.emoji to it.auteur) }
+            val auteurs = parCle.values.associate { l ->
+                // La vôtre s'affiche dans sa couleur ; toucher celle d'un autre envoie la forme sans couleur
+                val forme = monEmoji?.takeIf { m -> cleEmoji(m) == cleEmoji(l.first().first) }
+                    ?: l.groupingBy { sansTeinte(it.first) }.eachCount().maxByOrNull { it.value }!!.key
+                forme to l.map { it.second }.distinct()
+            }
             val groupes = auteurs.mapValues { it.value.size }
             var detailReactions by remember { mutableStateOf(false) }
             if (detailReactions) AlertDialog(
@@ -1297,13 +1321,16 @@ private fun Bulle(
             )
             FlowRow(Modifier.padding(top = 2.dp, start = 4.dp, end = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 groupes.forEach { (emoji, n) ->
-                    val aMoi = emoji == monEmoji
+                    val aMoi = monEmoji != null && cleEmoji(emoji) == cleEmoji(monEmoji)
                     Text(
                         emoji + if (n > 1) " $n" else "", fontSize = 13.sp,
                         modifier = Modifier
                             .background(if (aMoi) c.source.teinte().copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp))
                             .border(1.dp, if (aMoi) c.source.teinte() else MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
-                            .clickable { detailReactions = true }
+                            // Toucher : ajoute (ou retire) la vôtre ; appui long : qui a réagi
+                            .combinedClickable(
+                                onClick = { if (modeSelection) basculer() else reagir(if (aMoi) null else emoji) },
+                                onLongClick = { detailReactions = true })
                             .padding(horizontal = 8.dp, vertical = 2.dp),
                     )
                 }
@@ -1318,7 +1345,7 @@ private fun Bulle(
         modifier = modifier?.let { f -> { menu = false; f() } }, traduire = { menu = false; traduire() })
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun FeuilleMessage(m: Message, c: Conversation, monEmoji: String?, fermer: () -> Unit,
                            reagir: (String?) -> Unit, repondre: () -> Unit, copier: () -> Unit, selectionner: () -> Unit, supprimer: () -> Unit,
@@ -1326,6 +1353,9 @@ private fun FeuilleMessage(m: Message, c: Conversation, monEmoji: String?, ferme
                            transferer: () -> Unit = {}) {
     var partie by remember { mutableStateOf(false) }
     var toutes by remember { mutableStateOf(false) }
+    // Réaction rapide dont on choisit la couleur
+    var aTeinter by remember { mutableStateOf<String?>(null) }
+    val couleur = CatalogueEmojis.teinte(LocalContext.current)
     if (partie) { DialogueSelectionTexte(m.texte) { partie = false; fermer() }; return }
     // Toutes les émoticônes, pour réagir avec une autre que les rapides
     if (toutes) { FeuilleEmojis("Réagir", fermer = fermer, actuelle = monEmoji, teinte = c.source.teinte()) { e -> reagir(if (e == monEmoji) null else e) }; return }
@@ -1333,18 +1363,24 @@ private fun FeuilleMessage(m: Message, c: Conversation, monEmoji: String?, ferme
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp)) {
             Text("Réagir", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 20.dp))
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            // Deux rangées de huit, le « + » en dernier
+            FlowRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(4.dp), maxItemsInEachRow = 8) {
                 emojisRapides.forEach { emoji ->
-                    val choisi = emoji == monEmoji
+                    val choisi = monEmoji != null && cleEmoji(emoji) == cleEmoji(monEmoji)
                     Box(
                         Modifier.size(42.dp)
                             .background(if (choisi) c.source.teinte().copy(alpha = 0.2f) else Color.Transparent, CircleShape)
-                            .clickable { reagir(if (choisi) null else emoji) },
+                            .clickable {
+                                if (choisi) { reagir(null) }
+                                else if (Teintes.possibles(emoji)) { aTeinter = if (aTeinter == emoji) null else emoji }
+                                else { reagir(emoji) }
+                            },
                         contentAlignment = Alignment.Center,
-                    ) { Text(emoji, fontSize = 24.sp) }
+                    ) { Text(if (choisi) monEmoji!! else Teintes.appliquer(couleur, emoji), fontSize = 24.sp) }
                 }
                 // Votre réaction actuelle si elle n'est pas parmi les rapides, sinon « + » pour toutes les émoticônes
-                val autre = monEmoji?.takeIf { it !in emojisRapides }
+                val autre = monEmoji?.takeIf { e -> emojisRapides.none { cleEmoji(it) == cleEmoji(e) } }
                 Box(
                     Modifier.size(42.dp)
                         .background(if (autre != null) c.source.teinte().copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant, CircleShape)
@@ -1353,6 +1389,7 @@ private fun FeuilleMessage(m: Message, c: Conversation, monEmoji: String?, ferme
                     contentAlignment = Alignment.Center,
                 ) { if (autre != null) Text(autre, fontSize = 24.sp) else Icon(Icons.Outlined.Add, null) }
             }
+            aTeinter?.let { base -> RangeeTeintes(base) { reagir(it) } }
             Text(
                 if (Moteur.reactionTransmissible(m, c)) "Votre réaction sera envoyée au contact."
                 else "Votre réaction restera sur ce téléphone.",

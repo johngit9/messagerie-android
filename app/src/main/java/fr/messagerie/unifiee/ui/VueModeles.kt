@@ -165,6 +165,7 @@ class ConversationVM(private val cle: String) : ViewModel() {
         // À l'ouverture : récupère aussi les anciennes réactions du salon (lecture seule)
         viewModelScope.launch {
             val c = Moteur.etat.value.conversations.firstOrNull { it.cle == cle } ?: return@launch
+            withContext(Dispatchers.IO) { if (c.source == fr.messagerie.unifiee.Source.ELEMENT) { Moteur.chargerNomsElement(); chargerReactions() } }
             if (Moteur.recupererReactions(c)) withContext(Dispatchers.IO) { chargerReactions() }
         }
     }
@@ -215,7 +216,10 @@ class ConversationVM(private val cle: String) : ViewModel() {
     }
 
     private fun chargerReactions() {
-        _reactions.value = Moteur.archive.reactions(cle)
+        // Noms lisibles des auteurs (Element : identifiant → nom ; numéro → nom du carnet)
+        _reactions.value = Moteur.archive.reactions(cle).mapValues { (_, l) ->
+            l.map { if (it.deMoi) it else it.copy(auteur = Moteur.nomReaction(it.auteur)) }
+        }
         _mesReactions.value = Moteur.archive.mesReactions(cle)
         _votes.value = Moteur.archive.votes(cle)
         _favoris.value = Moteur.archive.clesFavoris(cle)

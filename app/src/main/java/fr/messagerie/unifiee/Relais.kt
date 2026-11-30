@@ -280,8 +280,19 @@ class Relais(private val cfg: Config) {
     fun accuses(salon: String): List<Pair<String, Long>> {
         connecter()
         val a = get("/accuses?salon=" + Http.enc(salon), 10_000).optJSONArray("lecteurs") ?: return emptyList()
+        for (i in 0 until a.length()) a.optJSONObject(i)?.let { o ->
+            val id = o.optString("id"); val nom = o.optString("nom")
+            if (id.startsWith("@") && nom.isNotEmpty() && !nom.startsWith("@")) Moteur.apprendreNomElement(id, nom)
+        }
         return (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { it.optString("id") to it.optLong("ts") }?.takeIf { it.second > 0 } }
     }
+
+    /** Noms des membres connus du relais (GET /noms : {"noms": {"@id": "Nom"}}). Vide si le relais ne l'a pas encore. Lecture seule. */
+    fun noms(): Map<String, String> = runCatching {
+        connecter()
+        val o = get("/noms", 10_000).optJSONObject("noms") ?: return emptyMap()
+        o.keys().asSequence().associateWith { o.optString(it) }.filterValues { it.isNotEmpty() && !it.startsWith("@") }
+    }.getOrDefault(emptyMap())
 
     fun luPrive(salon: String, eventId: String) {
         connecter()

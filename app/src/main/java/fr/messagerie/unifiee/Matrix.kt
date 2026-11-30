@@ -384,6 +384,8 @@ class SyncPont(
         fun viderCache() { cache.clear() }
         /** Votre fantôme repéré sur cette passerelle (vos réactions posées depuis l'appli officielle). */
         fun moiDetecte(p: Pont): String? = cache[p.curseur]?.moi
+        /** Expéditeurs hors liste des membres : identifiant → (nom, "" si introuvable ; date de la recherche). */
+        private val nomsRetrouves = ConcurrentHashMap<String, Pair<String, Long>>()
         /** Passerelles déjà réparées pendant cette session. */
         private val reparesMoi: MutableSet<String> = ConcurrentHashMap.newKeySet()
         /** Messages déjà archivés et encore « Waiting for attachment » : clé → dernière tentative. */
@@ -539,6 +541,8 @@ class SyncPont(
 
         depart?.optString("next_batch")?.takeIf { it.isNotEmpty() }?.let { archive.definirCurseur(pont.curseur, it) }
         if (pont.source == Source.SMS) rcs = enRcs
+        // Une fois par session et par messagerie
+        if (reparesMoi.add("${pont.curseur}.inconnus")) runCatching { reparerInconnus(infos, moi) }
         cache[pont.curseur] = Cache(infos, moi, System.currentTimeMillis())
         autres[pont.curseur] = ids.toSet() - infos.keys
         total
@@ -614,8 +618,40 @@ class SyncPont(
         }
     }
 
+    /**
+     * Nom d'un expéditeur absent de la liste des membres (WhatsApp : identifiant « lid » du contact, nouveau membre,
+     * membre parti) : son profil sur le serveur. Lecture seule ; introuvable : retenté après une heure.
+     */
+    private fun nomRetrouve(id: String): String? {
+        nomsRetrouves[id]?.let { (nom, date) -> if (nom.isNotEmpty() || System.currentTimeMillis() - date < 3_600_000L) return nom.ifEmpty { null } }
+        val nom = runCatching { m.get("/_matrix/client/v3/profile/${Http.enc(id)}/displayname").optString("displayname") }.getOrNull()
+            ?.replace(" (WA)", "")?.trim()?.takeIf { it.isNotEmpty() && it != "null" && !it.startsWith("@") }
+        nomsRetrouves[id] = (nom ?: "") to System.currentTimeMillis()
+        return nom
+    }
+
+    /** Messages archivés sous « Quelqu'un » : l'expéditeur est relu sur le serveur (au plus 40 par passage). */
+    private fun reparerInconnus(infos: Map<String, InfoSalon>, moi: String?) {
+        if (pont == Pont.SMS) return   // SMS : un expéditeur non membre, c'est vous
+        for (id in infos.keys) for (cleMessage in archive.clesInconnus(cle(id), 40)) {
+            val eid = cleMessage.substringAfter(':').takeIf { it.startsWith("$") } ?: continue
+            val exp = runCatching { m.get("/_matrix/client/v3/rooms/${Http.enc(id)}/event/${Http.enc(eid)}").optString("sender") }.getOrNull() ?: continue
+            if (!exp.startsWith(pont.prefixe) || exp == moi) continue
+            val nom = infos[id]?.membres?.get(exp)?.replace(" (WA)", "")?.takeIf { it.isNotEmpty() && !it.startsWith("@") } ?: nomRetrouve(exp) ?: continue
+            archive.nommerInconnu(cleMessage, nom)
+        }
+    }
+
     /** Archive des événements ; renvoie (messages lus, messages nouveaux). */
-    private fun enregistrer(evenements: List<JSONObject>, conv: String, info: InfoSalon, moi: String?): Pair<Int, Int> {
+    private fun enregistrer(evenements: List<JSONObject>, conv: String, infoSalon: InfoSalon, moi: String?): Pair<Int, Int> {
+        // Expéditeurs sans nom dans le salon : on cherche leur nom (sauf SMS, où un non-membre est vous)
+        val info = if (pont == Pont.SMS) infoSalon else {
+            val trouves = evenements.map { it.optString("sender") }.toSet()
+                .filter { it.startsWith(pont.prefixe) && it != moi && infoSalon.membres[it].let { n -> n.isNullOrEmpty() || n.startsWith("@") } }
+                .mapNotNull { e -> nomRetrouve(e)?.let { e to it } }
+            if (trouves.isEmpty()) infoSalon
+            else InfoSalon(infoSalon.membres + trouves, infoSalon.nom, infoSalon.avatars, infoSalon.avatarSalon)
+        }
         val lot = ArrayList<Message>()
         val supprimes = ArrayList<String>()
         val reactions = ArrayList<Reaction>()
