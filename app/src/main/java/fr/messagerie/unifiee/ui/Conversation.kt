@@ -102,6 +102,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import fr.messagerie.unifiee.Lecteur
 import fr.messagerie.unifiee.MaReaction
 import fr.messagerie.unifiee.Reaction
+import fr.messagerie.unifiee.Teintes
 import fr.messagerie.unifiee.cleEmoji
 import fr.messagerie.unifiee.sansTeinte
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -1279,7 +1280,9 @@ private fun Bulle(
             if (monEmoji != null) parCle.getOrPut(cleEmoji(monEmoji)) { ArrayList() }.add(monEmoji to "Vous")
             autres.forEach { parCle.getOrPut(cleEmoji(it.emoji)) { ArrayList() }.add(it.emoji to it.auteur) }
             val auteurs = parCle.values.associate { l ->
-                val forme = l.groupingBy { sansTeinte(it.first) }.eachCount().maxByOrNull { it.value }!!.key
+                // La vôtre s'affiche dans sa couleur ; toucher celle d'un autre envoie la forme sans couleur
+                val forme = monEmoji?.takeIf { m -> cleEmoji(m) == cleEmoji(l.first().first) }
+                    ?: l.groupingBy { sansTeinte(it.first) }.eachCount().maxByOrNull { it.value }!!.key
                 forme to l.map { it.second }.distinct()
             }
             val groupes = auteurs.mapValues { it.value.size }
@@ -1337,6 +1340,9 @@ private fun FeuilleMessage(m: Message, c: Conversation, monEmoji: String?, ferme
                            transferer: () -> Unit = {}) {
     var partie by remember { mutableStateOf(false) }
     var toutes by remember { mutableStateOf(false) }
+    // Réaction rapide dont on choisit la couleur
+    var aTeinter by remember { mutableStateOf<String?>(null) }
+    val couleur = CatalogueEmojis.teinte(LocalContext.current)
     if (partie) { DialogueSelectionTexte(m.texte) { partie = false; fermer() }; return }
     // Toutes les émoticônes, pour réagir avec une autre que les rapides
     if (toutes) { FeuilleEmojis("Réagir", fermer = fermer, actuelle = monEmoji, teinte = c.source.teinte()) { e -> reagir(if (e == monEmoji) null else e) }; return }
@@ -1350,9 +1356,13 @@ private fun FeuilleMessage(m: Message, c: Conversation, monEmoji: String?, ferme
                     Box(
                         Modifier.size(42.dp)
                             .background(if (choisi) c.source.teinte().copy(alpha = 0.2f) else Color.Transparent, CircleShape)
-                            .clickable { reagir(if (choisi) null else emoji) },
+                            .clickable {
+                                if (choisi) { reagir(null) }
+                                else if (Teintes.possibles(emoji)) { aTeinter = if (aTeinter == emoji) null else emoji }
+                                else { reagir(emoji) }
+                            },
                         contentAlignment = Alignment.Center,
-                    ) { Text(emoji, fontSize = 24.sp) }
+                    ) { Text(if (choisi) monEmoji!! else Teintes.appliquer(couleur, emoji), fontSize = 24.sp) }
                 }
                 // Votre réaction actuelle si elle n'est pas parmi les rapides, sinon « + » pour toutes les émoticônes
                 val autre = monEmoji?.takeIf { e -> emojisRapides.none { cleEmoji(it) == cleEmoji(e) } }
@@ -1364,6 +1374,7 @@ private fun FeuilleMessage(m: Message, c: Conversation, monEmoji: String?, ferme
                     contentAlignment = Alignment.Center,
                 ) { if (autre != null) Text(autre, fontSize = 24.sp) else Icon(Icons.Outlined.Add, null) }
             }
+            aTeinter?.let { base -> RangeeTeintes(base) { reagir(it) } }
             Text(
                 if (Moteur.reactionTransmissible(m, c)) "Votre réaction sera envoyée au contact."
                 else "Votre réaction restera sur ce téléphone.",

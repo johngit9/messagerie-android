@@ -119,6 +119,47 @@ fun sansTeinte(e: String): String = buildString {
     }
 }
 
+/** Couleurs (teintes de peau) des émoticônes : 👍 → 👍🏻 👍🏼 👍🏽 👍🏾 👍🏿. "" = jaune. */
+object Teintes {
+    val toutes = listOf("") + (0x1F3FB..0x1F3FF).map { String(Character.toChars(it)) }
+
+    /** Caractères Unicode « Emoji_Modifier_Base » (propriété lisible par Android seulement depuis la version 9). */
+    private val bases: Set<Int> = buildSet {
+        addAll(listOf(0x261D, 0x26F9, 0x1F385, 0x1F3C7, 0x1F47C, 0x1F48F, 0x1F491, 0x1F4AA, 0x1F57A, 0x1F590, 0x1F6A3, 0x1F6C0,
+            0x1F6CC, 0x1F90C, 0x1F90F, 0x1F926, 0x1F977, 0x1F9BB))
+        for (r in listOf(0x270A..0x270D, 0x1F3C2..0x1F3C4, 0x1F3CA..0x1F3CC, 0x1F442..0x1F443, 0x1F446..0x1F450, 0x1F466..0x1F478,
+            0x1F481..0x1F483, 0x1F485..0x1F487, 0x1F574..0x1F575, 0x1F595..0x1F596, 0x1F645..0x1F647, 0x1F64B..0x1F64F,
+            0x1F6B4..0x1F6B6, 0x1F918..0x1F91F, 0x1F930..0x1F939, 0x1F93C..0x1F93E, 0x1F9B5..0x1F9B6, 0x1F9B8..0x1F9B9,
+            0x1F9CD..0x1F9CF, 0x1F9D1..0x1F9DD, 0x1FAC3..0x1FAC5, 0x1FAF0..0x1FAF6)) addAll(r)
+        // Plusieurs personnes : pas de teinte fiable sur toutes les versions d'Android.
+        removeAll(setOf(0x1F93C, 0x1F46F, 0x1F46A, 0x1F48F, 0x1F491))
+        remove(0x1F91D)   // 🤝 : teinte affichée seulement depuis Android 12L
+    }
+
+    private fun codes(e: String): List<Int> = buildList {
+        var i = 0
+        while (i < e.length) { val cp = e.codePointAt(i); add(cp); i += Character.charCount(cp) }
+    }
+
+    /** Une seule personne ou main à colorer. */
+    fun possibles(e: String): Boolean = codes(e).count { it in bases } == 1
+
+    fun appliquer(teinte: String, e: String): String {
+        if (!possibles(e)) return e
+        val nu = sansTeinte(e)
+        if (teinte.isEmpty()) return nu
+        return buildString {
+            var apresBase = false
+            for (cp in codes(nu)) {
+                if (apresBase && cp == 0xFE0F) { apresBase = false; continue }   // remplacé par la teinte
+                appendCodePoint(cp)
+                apresBase = cp in bases
+                if (apresBase) append(teinte)
+            }
+        }
+    }
+}
+
 /** Réaction (émoji) posée sur un message, par un contact ou par vous. */
 data class Reaction(val cle: String, val cible: String, val conv: String, val emoji: String, val auteur: String, val deMoi: Boolean)
 
