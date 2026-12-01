@@ -737,7 +737,7 @@ private fun BandeauPannes(pannes: List<fr.messagerie.unifiee.Surveillance.Panne>
 
 /** Texte court d'un message pour l'aperçu de la liste (pièces jointes nommées, vocaux transcrits si possible). */
 fun apercuMessage(m: fr.messagerie.unifiee.Message): String = when (m.type) {
-    "audio" -> Moteur.transcriptionConnue(m)?.let { "🎤 « $it »" } ?: ("🎤 Message vocal" + (m.duree?.let { d -> " (" + (d.toInt() / 60) + ":" + "%02d".format(d.toInt() % 60) + ")" } ?: ""))
+    "audio" -> Moteur.transcriptionConnue(m)?.let { "🎤 « ${it.replace(Regex("\\s+"), " ")} »" } ?: ("🎤 Message vocal" + (m.duree?.let { d -> " (" + (d.toInt() / 60) + ":" + "%02d".format(d.toInt() % 60) + ")" } ?: ""))
     "image" -> "📷 " + m.texte.takeIf { it.isNotBlank() && !Regex("""(?i)\.(jpe?g|png|webp|heic|gif)$""").containsMatchIn(it) }.orEmpty().ifEmpty { "Photo" }
     "video" -> "🎬 " + m.texte.takeIf { it.isNotBlank() && !Regex("""(?i)\.(mp4|mov|3gp|webm)$""").containsMatchIn(it) }.orEmpty().ifEmpty { "Vidéo" }
     "fichier" -> "📎 " + m.texte.ifBlank { "Fichier" }
