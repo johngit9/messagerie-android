@@ -1498,7 +1498,7 @@ object Moteur {
             w.write("Exportée le ${fmt.format(java.util.Date())} · ${msgs.size} messages\n\n")
             for (m in msgs) {
                 val texte = when (m.type) {
-                    "audio" -> transcriptionConnue(m)?.let { "[vocal] « $it »" } ?: "[vocal]"
+                    "audio" -> transcriptionConnue(m)?.let { "[vocal] « ${it.replace(Regex("\\s+"), " ")} »" } ?: "[vocal]"
                     "image" -> "[photo]"; "video" -> "[vidéo]"; "autocollant" -> "[autocollant]"
                     else -> m.texte
                 }

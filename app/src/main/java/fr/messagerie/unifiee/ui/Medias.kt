@@ -27,12 +27,19 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.PlayCircle
+import androidx.compose.material.icons.outlined.PhoneInTalk
+import androidx.compose.material.icons.outlined.Headphones
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -276,10 +283,24 @@ fun VideoMessage(m: Message, couleur: Color, afficher: (String) -> Unit, appuiLo
     lecture?.let { f -> LecteurVideo(f, m) { lecture = null } }
 }
 
-/** Lecteur vidéo plein écran (commandes Android standard). */
+/** Lecteur vidéo plein écran (commandes Android standard) avec choix haut-parleur / écouteur. */
 @Composable
 private fun LecteurVideo(f: File, m: Message, fermer: () -> Unit) {
     val ctx = LocalContext.current
+    val sortie by fr.messagerie.unifiee.SortieAudio.mode.collectAsState()
+    var vue by remember { mutableStateOf<android.widget.VideoView?>(null) }
+    // Position où reprendre après un changement de sortie
+    var reprise by remember { mutableIntStateOf(0) }
+    var premiere by remember { mutableStateOf(true) }
+    LaunchedEffect(sortie) {
+        if (premiere) { premiere = false; return@LaunchedEffect }
+        val v = vue ?: return@LaunchedEffect
+        reprise = runCatching { v.currentPosition }.getOrDefault(0)
+        v.stopPlayback()
+        v.setAudioAttributes(fr.messagerie.unifiee.SortieAudio.attributs(android.media.AudioAttributes.CONTENT_TYPE_MOVIE))
+        v.setVideoPath(f.absolutePath)
+    }
+    DisposableEffect(Unit) { onDispose { fr.messagerie.unifiee.SortieAudio.sortir() } }
     Dialog(onDismissRequest = fermer, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
             androidx.compose.ui.viewinterop.AndroidView(
@@ -288,18 +309,42 @@ private fun LecteurVideo(f: File, m: Message, fermer: () -> Unit) {
                         val commandes = android.widget.MediaController(c)
                         commandes.setAnchorView(this)
                         setMediaController(commandes)
+                        setAudioAttributes(fr.messagerie.unifiee.SortieAudio.attributs(android.media.AudioAttributes.CONTENT_TYPE_MOVIE))
                         setVideoPath(f.absolutePath)
-                        setOnPreparedListener { start() }
+                        setOnPreparedListener { mp ->
+                            fr.messagerie.unifiee.SortieAudio.appliquer(mp)
+                            fr.messagerie.unifiee.SortieAudio.entrer()
+                            if (reprise > 0) { seekTo(reprise); reprise = 0 }
+                            start()
+                        }
+                        setOnCompletionListener { fr.messagerie.unifiee.SortieAudio.sortir() }
+                        vue = this
                     }
                 },
-                onRelease = { it.stopPlayback() },
+                onRelease = { it.stopPlayback(); vue = null },
                 modifier = Modifier.fillMaxWidth(),
             )
             Row(Modifier.fillMaxWidth().align(Alignment.TopStart).statusBarsPadding().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = fermer) { Icon(Icons.Outlined.Close, "Fermer", tint = Color.White) }
                 Text(m.auteur + " · " + heure(m.date), color = Color.White, modifier = Modifier.weight(1f))
+                BoutonSortieAudio(Color.White)
                 IconButton(onClick = { ouvrirAvec(ctx, f, m) }) { Icon(Icons.Outlined.OpenInNew, "Ouvrir avec…", tint = Color.White) }
             }
         }
+    }
+}
+
+/** Bouton haut-parleur / écouteur / casque : un appui passe à l'autre sortie (gardée pour les médias suivants). */
+@Composable
+fun BoutonSortieAudio(couleur: Color, modifier: Modifier = Modifier, onChanger: () -> Unit = { fr.messagerie.unifiee.SortieAudio.basculer() }) {
+    val mode by fr.messagerie.unifiee.SortieAudio.mode.collectAsState()
+    val effective = remember(mode) { fr.messagerie.unifiee.SortieAudio.effective(mode) }
+    val icone = when (effective) {
+        fr.messagerie.unifiee.SortieAudio.Effective.HAUT_PARLEUR -> Icons.AutoMirrored.Outlined.VolumeUp
+        fr.messagerie.unifiee.SortieAudio.Effective.ECOUTEUR -> Icons.Outlined.PhoneInTalk
+        fr.messagerie.unifiee.SortieAudio.Effective.CASQUE -> Icons.Outlined.Headphones
+    }
+    IconButton(onClick = onChanger, modifier = modifier) {
+        Icon(icone, "Son : ${effective.libelle} (toucher pour changer)", tint = couleur)
     }
 }

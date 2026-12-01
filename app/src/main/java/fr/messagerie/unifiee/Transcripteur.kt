@@ -29,15 +29,97 @@ object Transcripteur {
     val possible get() = Build.VERSION.SDK_INT >= 33 && SpeechRecognizer.isRecognitionAvailable(Moteur.app)
     private val unAlaFois = Mutex()
 
-    /** Texte du vocal, ou une exception avec un message lisible. */
-    suspend fun transcrire(m: Message): String = unAlaFois.withLock {
+    /**
+     * Texte du vocal, ou une exception avec un message lisible.
+     * Le vocal est coupé aux silences en morceaux de moins de ~25 s, reconnus l'un après l'autre :
+     * la reconnaissance du téléphone s'arrête souvent à la première pause, ce qui tronquait les longs vocaux.
+     * Le texte est ensuite remis en forme (majuscules, points, paragraphes) ; l'IA (Ollama, sur votre serveur)
+     * corrige la ponctuation si elle est configurée, sans changer les mots.
+     */
+    suspend fun transcrire(m: Message, avancement: (String) -> Unit = {}): String = unAlaFois.withLock {
         if (Build.VERSION.SDK_INT < 33) throw IllegalStateException("il faut Android 13 ou plus")
         val fichier = Moteur.fichierMedia(m)
-        val pcm = withContext(Dispatchers.IO) { decoder(fichier) }
+        val (pcm, frequence, canaux) = withContext(Dispatchers.IO) { decoder(fichier) }
         try {
-            withTimeoutOrNull(180_000) { reconnaitre(pcm.first, pcm.second, pcm.third) }
-                ?: throw IllegalStateException("la reconnaissance n'a pas répondu")
-        } finally { pcm.first.delete() }
+            val morceaux = withContext(Dispatchers.IO) { decouper(pcm, frequence, canaux) }
+            val textes = ArrayList<String>()
+            var dernierEchec: Throwable? = null
+            morceaux.forEachIndexed { i, f ->
+                if (morceaux.size > 1) avancement("${i + 1}/${morceaux.size}")
+                try {
+                    val t = withTimeoutOrNull(120_000) { reconnaitre(f, frequence, canaux) }
+                    if (!t.isNullOrBlank()) textes += t
+                } catch (e: Exception) { dernierEchec = e }
+                finally { if (f != pcm) f.delete() }
+            }
+            if (textes.isEmpty()) throw dernierEchec ?: IllegalStateException("aucune parole reconnue")
+            val brut = mettreEnForme(textes)
+            if (!Moteur.cfg.ollamaConfigure) return@withLock brut
+            avancement("mise en forme")
+            withContext(Dispatchers.IO) { runCatching { Ollama(Moteur.cfg).ponctuer(brut) }.getOrNull() }
+                ?.takeIf { memesMots(brut, it) } ?: brut
+        } finally { pcm.delete() }
+    }
+
+    /** Majuscule en début de phrase, point final, un paragraphe par longue pause. */
+    internal fun mettreEnForme(morceaux: List<String>): String = morceaux.map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n\n") { t ->
+        val debut = t.replaceFirstChar { it.titlecase(java.util.Locale.FRANCE) }
+        if (debut.last() in ".!?…»)") debut else "$debut."
+    }
+
+    /** L'IA a seulement ponctué : mêmes mots (à 8 % près), sinon on garde le texte reconnu. */
+    internal fun memesMots(a: String, b: String): Boolean {
+        fun mots(t: String) = t.lowercase(java.util.Locale.FRANCE).split(Regex("[^\\p{L}\\p{N}']+")).filter { it.isNotEmpty() }
+        val x = mots(a); val y = mots(b)
+        if (y.isEmpty()) return false
+        val communs = x.groupingBy { it }.eachCount().let { cx -> y.groupingBy { it }.eachCount().entries.sumOf { (k, n) -> minOf(n, cx[k] ?: 0) } }
+        return communs >= maxOf(x.size, y.size) * 0.92
+    }
+
+    /**
+     * Coupe le PCM aux silences : morceaux de 3 à 25 s, coupés au moment le plus calme.
+     * Un vocal court reste d'un seul morceau.
+     */
+    private fun decouper(pcm: File, frequence: Int, canaux: Int): List<File> {
+        val octetsParSeconde = frequence * canaux * 2
+        val total = pcm.length()
+        if (total <= octetsParSeconde * 25L) return listOf(pcm)
+        val octets = pcm.readBytes()
+        // Énergie par tranche de 100 ms
+        val tranche = (octetsParSeconde / 10).let { it - it % (2 * canaux) }
+        val energies = ArrayList<Double>()
+        var i = 0
+        while (i < octets.size) {
+            val fin = minOf(octets.size, i + tranche)
+            var somme = 0.0; var n = 0
+            var j = i
+            while (j + 1 < fin) {
+                val v = ((octets[j + 1].toInt() shl 8) or (octets[j].toInt() and 0xFF)).toShort().toDouble()
+                somme += v * v; n++; j += 2
+            }
+            energies += if (n > 0) somme / n else 0.0
+            i = fin
+        }
+        // Coupures : entre 3 s et 25 s après la précédente, à la tranche la plus calme (milieu d'un silence de préférence)
+        val coupures = ArrayList<Int>()
+        var debut = 0
+        while (energies.size - debut > 250) {
+            val de = debut + 30; val a = minOf(energies.size - 1, debut + 250)
+            var meilleure = a; var min = Double.MAX_VALUE
+            for (k in de..a) {
+                // Calme sur 500 ms autour de k : préfère un vrai silence à un creux isolé
+                val e = (maxOf(0, k - 2)..minOf(energies.size - 1, k + 2)).sumOf { energies[it] }
+                if (e < min) { min = e; meilleure = k }
+            }
+            coupures += meilleure; debut = meilleure
+        }
+        if (coupures.isEmpty()) return listOf(pcm)
+        val bornes = listOf(0) + coupures + listOf(energies.size)
+        return bornes.zipWithNext().mapIndexed { n, (d, f) ->
+            val sortie = File(Moteur.app.cacheDir, "transcription-$n.pcm")
+            FileOutputStream(sortie).use { it.write(octets, d * tranche, minOf(octets.size, f * tranche) - d * tranche) }
+            sortie
+        }
     }
 
     /** Décode le vocal (ogg/opus, m4a…) en PCM 16 bits mono. Renvoie (fichier, fréquence, canaux). */
@@ -119,6 +201,12 @@ object Transcripteur {
             .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
             .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, frequence)
             .putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_AUDIO_SOURCE)
+            // Ponctuation et majuscules par la reconnaissance elle-même quand elle sait le faire
+            .putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY)
+            .putExtra(RecognizerIntent.EXTRA_MASK_OFFENSIVE_WORDS, false)
+            // Ne pas s'arrêter aux pauses (indications, pas toujours suivies)
+            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 10_000L)
+            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 10_000L)
         try {
             r.startListening(intent)
             fini.await()
