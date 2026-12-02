@@ -1248,10 +1248,12 @@ private fun Bulle(
         val haut = if (afficherAuteur) 18.dp else 5.dp
         val bas = if (dernier) 18.dp else 5.dp
         val forme = if (moi) RoundedCornerShape(18.dp, haut, bas, 18.dp) else RoundedCornerShape(haut, 18.dp, 18.dp, bas)
+        // Texte affiché et liens (Markdown [texte](adresse), HTML <a href>, adresses écrites en clair)
+        val textes = remember(m.texte, m.html) { analyserTexte(m.texte, m.html) }
         Column(
             Modifier.widthIn(max = 300.dp)
                 .background(if (m.type == "autocollant") Color.Transparent else if (moi) c.source.teinte() else MaterialTheme.colorScheme.surfaceContainerHigh, forme)
-                .combinedClickable(onClick = { if (modeSelection) basculer() else ouvrirLien(m.texte, ctx) }, onLongClick = { if (modeSelection) basculer() else menu = true })
+                .combinedClickable(onClick = { if (modeSelection) basculer() else textes.liens.firstOrNull()?.let { ouvrirUrl(ctx, it.url) } }, onLongClick = { if (modeSelection) basculer() else menu = true })
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
             val couleur = if (moi && m.type != "autocollant") Color.White else MaterialTheme.colorScheme.onSurface
@@ -1270,10 +1272,10 @@ private fun Bulle(
                 "video" -> VideoMessage(m, couleur, afficherMessage, appuiLong)
                 "fichier" -> FichierMessage(m, couleur, afficherMessage, appuiLong)
                 else -> {
-                    Text(m.html?.let { texteMisEnForme(it, m.texte, couleur) } ?: avecLiens(m.texte, couleur), color = couleur)
+                    Text(texteAvecLiens(textes, couleur, ctx), color = couleur)
                     // Aperçu du premier lien (titre, description, image de la page)
                     // Contact connu : aperçu chargé tout de suite ; inconnu : domaine bien visible, aperçu seulement à la demande
-                    LIEN.find(m.texte)?.let { ApercuLien(urlComplete(it.value), moi, couleur, LocalContactConnu.current) }
+                    textes.liens.firstOrNull { it.url.startsWith("http", ignoreCase = true) }?.let { ApercuLien(it.url, moi, couleur, LocalContactConnu.current) }
                     // Traduction (IA sur votre serveur), sous le texte d'origine
                     Moteur.traductions.collectAsState().value[m.cle]?.let { tr ->
                         val (texteTraduit, langue) = tr.substringBefore('\u0000') to tr.substringAfter('\u0000', "")
@@ -1632,35 +1634,62 @@ private val LIEN = Regex("""(?i)(?<![@\w.\-/])((?:https?://|www\.)[^\s<>"']*[^\s
 /** Adresse complète d'un lien trouvé dans le texte (https:// ajouté s'il manque). */
 private fun urlComplete(brut: String) = if (Regex("(?i)^https?://").containsMatchIn(brut)) brut else "https://$brut"
 
-/** Texte avec liens web cliquables (soulignés), ouverts dans le navigateur. */
-/** Appui sur une bulle qui contient un lien : ouvre le premier lien (appel Jitsi dans l'appli, sinon navigateur). */
-private fun ouvrirLien(t: String, ctx: Context) {
-    val brut = LIEN.find(t)?.value ?: return
-    val url = urlComplete(brut)
-    val hote = runCatching { android.net.Uri.parse(url).host }.getOrNull()
-    if (hote != null && (hote == "meet.jit.si" || hote == runCatching { android.net.Uri.parse(Moteur.cfg.jitsi).host }.getOrNull()))
-        fr.messagerie.unifiee.AppelJitsi.ouvrir(Moteur.app, url)
-    else runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }
+/** Texte affiché d'un message, ses liens et ses passages stylés. */
+private class TexteMessage(val texte: String, val liens: List<fr.messagerie.unifiee.Liens.Lien>,
+                           val passages: List<fr.messagerie.unifiee.MiseEnForme.Passage>)
+
+/**
+ * Lit le texte d'un message : HTML reçu (liens <a href> et styles) s'il y en a, sinon le texte brut
+ * dont les liens Markdown [texte](adresse) n'affichent que le texte ; puis les adresses écrites en clair.
+ */
+private fun analyserTexte(brut: String, html: String?): TexteMessage {
+    val lu = html?.let { fr.messagerie.unifiee.MiseEnForme.lire(it) }
+    val (texte, explicites) = if (lu != null) lu.texte to lu.liens else fr.messagerie.unifiee.Liens.markdown(brut)
+    val liens = ArrayList(explicites.map { if (Regex("(?i)^(https?|mailto|tel|geo):").containsMatchIn(it.url)) it else it.copy(url = urlComplete(it.url)) })
+    for (r in LIEN.findAll(texte)) {
+        val d = r.range.first; val f = r.range.last + 1
+        if (explicites.none { d < it.fin && f > it.debut }) liens += fr.messagerie.unifiee.Liens.Lien(d, f, urlComplete(r.value))
+    }
+    liens.sortBy { it.debut }
+    return TexteMessage(texte, liens, lu?.passages.orEmpty())
 }
 
-private fun avecLiens(t: String, couleur: Color): androidx.compose.ui.text.AnnotatedString =
+/** Ouvre une adresse : appel Jitsi dans l'appli, sinon l'appli qui la gère (navigateur, LinkedIn…). */
+private fun ouvrirUrl(ctx: Context, url: String) {
+    val uri = android.net.Uri.parse(url)
+    val hote = uri.host
+    if (hote != null && (hote == "meet.jit.si" || hote == runCatching { android.net.Uri.parse(Moteur.cfg.jitsi).host }.getOrNull())) {
+        fr.messagerie.unifiee.AppelJitsi.ouvrir(Moteur.app, url); return
+    }
+    val i = android.content.Intent(android.content.Intent.ACTION_VIEW, uri)
+        .addCategory(android.content.Intent.CATEGORY_BROWSABLE)
+    if (ctx !is android.app.Activity) i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { ctx.startActivity(i) }.onFailure {
+        android.widget.Toast.makeText(ctx, "Aucune appli pour ouvrir ce lien", android.widget.Toast.LENGTH_SHORT).show()
+    }
+}
+
+/** Texte avec ses styles et ses liens cliquables (soulignés). */
+private fun texteAvecLiens(t: TexteMessage, couleur: Color, ctx: Context): androidx.compose.ui.text.AnnotatedString =
     androidx.compose.ui.text.buildAnnotatedString {
-        var i = 0
-        for (r in LIEN.findAll(t)) {
-            append(t.substring(i, r.range.first))
-            val url = urlComplete(r.value)
-            val style = androidx.compose.ui.text.TextLinkStyles(androidx.compose.ui.text.SpanStyle(color = couleur,
-                textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline))
-            val hote = runCatching { android.net.Uri.parse(url).host }.getOrNull()
-            val jitsi = hote != null && (hote == "meet.jit.si" || hote == runCatching { android.net.Uri.parse(Moteur.cfg.jitsi).host }.getOrNull())
-            // Lien d'appel Jitsi : l'appel s'ouvre dans l'appli ; les autres liens dans le navigateur
-            if (jitsi) withLink(androidx.compose.ui.text.LinkAnnotation.Clickable("jitsi", style) {
-                fr.messagerie.unifiee.AppelJitsi.ouvrir(Moteur.app, url)
-            }) { append(r.value) }
-            else withLink(androidx.compose.ui.text.LinkAnnotation.Url(url, style)) { append(r.value) }
-            i = r.range.last + 1
+        append(t.texte)
+        for (p in t.passages) {
+            val style = when (p.style) {
+                fr.messagerie.unifiee.MiseEnForme.Style.GRAS -> androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold)
+                fr.messagerie.unifiee.MiseEnForme.Style.ITALIQUE -> androidx.compose.ui.text.SpanStyle(fontStyle = FontStyle.Italic)
+                fr.messagerie.unifiee.MiseEnForme.Style.BARRE -> androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough)
+                fr.messagerie.unifiee.MiseEnForme.Style.CODE -> androidx.compose.ui.text.SpanStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                    background = couleur.copy(alpha = 0.12f))
+                fr.messagerie.unifiee.MiseEnForme.Style.CITATION -> androidx.compose.ui.text.SpanStyle(fontStyle = FontStyle.Italic, color = couleur.copy(alpha = 0.75f))
+            }
+            if (p.fin <= t.texte.length) addStyle(style, p.debut, p.fin)
         }
-        append(t.substring(i))
+        val styleLien = androidx.compose.ui.text.TextLinkStyles(androidx.compose.ui.text.SpanStyle(color = couleur,
+            textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline))
+        for (l in t.liens) {
+            if (l.fin > t.texte.length || l.fin <= l.debut) continue
+            addLink(androidx.compose.ui.text.LinkAnnotation.Clickable(l.url, styleLien) { ouvrirUrl(ctx, l.url) }, l.debut, l.fin)
+        }
     }
 
 /** Pièce jointe en attente d'envoi ; [contact] = nom et numéros quand c'est une fiche contact. */
@@ -1681,10 +1710,11 @@ private fun ApercuLien(url: String, moi: Boolean, couleur: Color, auto: Boolean)
     }
     val site = remember(url) { runCatching { android.net.Uri.parse(url).host?.removePrefix("www.") }.getOrNull() ?: url }
     val a = apercu
+    val ctx = LocalContext.current
     if (a == null) {
-        // Domaine bien lisible (repérer un faux site) ; l'aperçu ne se charge que sur appui
+        // Domaine bien lisible (repérer un faux site) ; premier appui = charger l'aperçu, ensuite (ou sans aperçu) = ouvrir le lien
         Row(Modifier.padding(top = 6.dp).clip(RoundedCornerShape(10.dp)).background(if (moi) Color.White.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface)
-            .then(if (!demande) Modifier.clickable { demande = true } else Modifier).padding(horizontal = 10.dp, vertical = 6.dp),
+            .clickable { if (!demande) demande = true else ouvrirUrl(ctx, url) }.padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Text("🔗 ", fontSize = 12.sp)
             Text(site, color = couleur, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -1693,10 +1723,9 @@ private fun ApercuLien(url: String, moi: Boolean, couleur: Color, auto: Boolean)
         }
         return
     }
-    val ctx = LocalContext.current
     val fond = if (moi) Color.White.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface
     Column(Modifier.padding(top = 8.dp).widthIn(max = 276.dp).clip(RoundedCornerShape(12.dp)).background(fond)
-        .clickable { runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(a.url))) } }) {
+        .clickable { ouvrirUrl(ctx, url) }) {
         a.image?.let {
             coil3.compose.AsyncImage(model = it, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                 modifier = Modifier.fillMaxWidth().height(140.dp))
@@ -1808,24 +1837,6 @@ private fun Citation(cle: String, moi: Boolean, couleur: Color, c: Conversation,
     }
 }
 
-/** Texte reçu mis en forme (gras, italique, barré, code, citation), liens cliquables. */
-private fun texteMisEnForme(html: String, brut: String, couleur: Color): androidx.compose.ui.text.AnnotatedString {
-    val (texte, passages) = fr.messagerie.unifiee.MiseEnForme.lire(html) ?: return avecLiens(brut, couleur)
-    val base = avecLiens(texte, couleur)
-    return androidx.compose.ui.text.AnnotatedString.Builder(base).apply {
-        for (p in passages) {
-            val style = when (p.style) {
-                fr.messagerie.unifiee.MiseEnForme.Style.GRAS -> androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold)
-                fr.messagerie.unifiee.MiseEnForme.Style.ITALIQUE -> androidx.compose.ui.text.SpanStyle(fontStyle = FontStyle.Italic)
-                fr.messagerie.unifiee.MiseEnForme.Style.BARRE -> androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough)
-                fr.messagerie.unifiee.MiseEnForme.Style.CODE -> androidx.compose.ui.text.SpanStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                    background = couleur.copy(alpha = 0.12f))
-                fr.messagerie.unifiee.MiseEnForme.Style.CITATION -> androidx.compose.ui.text.SpanStyle(fontStyle = FontStyle.Italic, color = couleur.copy(alpha = 0.75f))
-            }
-            if (p.fin <= texte.length) addStyle(style, p.debut, p.fin)
-        }
-    }.toAnnotatedString()
-}
 
 /** Sondage : question, réponses avec le nombre de votes ; toucher une réponse vote (seulement sur votre appui). */
 @Composable

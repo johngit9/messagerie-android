@@ -742,7 +742,7 @@ fun apercuMessage(m: fr.messagerie.unifiee.Message): String = when (m.type) {
     "video" -> "🎬 " + m.texte.takeIf { it.isNotBlank() && !Regex("""(?i)\.(mp4|mov|3gp|webm)$""").containsMatchIn(it) }.orEmpty().ifEmpty { "Vidéo" }
     "fichier" -> "📎 " + m.texte.ifBlank { "Fichier" }
     "autocollant" -> "Autocollant " + m.texte.removePrefix("[autocollant]").trim()
-    else -> m.texte.replace(Regex("\\s+"), " ").trim()
+    else -> fr.messagerie.unifiee.Liens.sansMarkdown(m.texte).replace(Regex("\\s+"), " ").trim()
 }
 
 /** Couleur du bandeau (style « Bandeau »). */
