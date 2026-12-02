@@ -23,12 +23,14 @@ object MiseEnForme {
     /** Style d'un passage du texte affiché. */
     enum class Style { GRAS, ITALIQUE, BARRE, CODE, CITATION }
     data class Passage(val debut: Int, val fin: Int, val style: Style)
+    /** HTML lu : texte affichable, passages stylés, liens (<a href>). */
+    data class Lu(val texte: String, val passages: List<Passage>, val liens: List<Liens.Lien>)
 
     /**
-     * Lit le HTML d'un message reçu : texte affichable et passages stylés.
-     * null si le HTML ne contient aucun style utile (le texte brut suffit alors).
+     * Lit le HTML d'un message reçu : texte affichable, passages stylés et liens.
+     * null si le HTML ne contient ni style utile ni lien (le texte brut suffit alors).
      */
-    fun lire(html: String): Pair<String, List<Passage>>? {
+    fun lire(html: String): Lu? {
         val prepare = html
             .replace(Regex("(?i)<(/?)code>"), "<$1tt>")
             .replace(Regex("(?i)<pre[^>]*>"), "<tt>").replace(Regex("(?i)</pre>"), "</tt><br>")
@@ -36,9 +38,15 @@ object MiseEnForme {
         val sp = runCatching { android.text.Html.fromHtml(prepare, android.text.Html.FROM_HTML_MODE_COMPACT) }.getOrNull() ?: return null
         val texte = sp.toString().trimEnd()
         val passages = ArrayList<Passage>()
+        val liens = ArrayList<Liens.Lien>()
         for (o in sp.getSpans(0, sp.length, Any::class.java)) {
             val d = sp.getSpanStart(o).coerceAtMost(texte.length); val f = sp.getSpanEnd(o).coerceAtMost(texte.length)
             if (f <= d) continue
+            if (o is android.text.style.URLSpan) {
+                val url = o.url.orEmpty()
+                if (url.isNotBlank() && !Liens.estMention(url)) liens.add(Liens.Lien(d, f, url))
+                continue
+            }
             val style = when (o) {
                 is android.text.style.StyleSpan -> when (o.style) {
                     android.graphics.Typeface.BOLD -> Style.GRAS
@@ -52,6 +60,6 @@ object MiseEnForme {
             } ?: continue
             passages.add(Passage(d, f, style))
         }
-        return if (passages.isEmpty() && !texte.contains('•')) null else texte to passages
+        return if (passages.isEmpty() && liens.isEmpty() && !texte.contains('•')) null else Lu(texte, passages, liens.sortedBy { it.debut })
     }
 }
