@@ -99,7 +99,8 @@ class ListeVM : ViewModel() {
                     rangNom(a, q)?.let { trouves += Triple(Suggestion(g, a, g.nom), it, 1) }
                 }
             }
-            trouves.sortedWith(compareBy<Triple<Suggestion, Int, Int>> { it.second }.thenBy { it.third }.thenByDescending { it.first.conv.derniere })
+            // La personne elle-même (discussion à deux) d'abord, puis les membres de groupes, puis les groupes
+            trouves.sortedWith(compareBy<Triple<Suggestion, Int, Int>> { it.third }.thenBy { it.second }.thenByDescending { it.first.conv.derniere })
                 .map { it.first }.take(10)
         }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
@@ -125,7 +126,11 @@ class ListeVM : ViewModel() {
             if (r.isNotEmpty()) l = l.filter { c -> rangNom(c.nom, rn) != null || c.cle in t || e.synthese(c)?.resume?.contains(r, true) == true }
             // Épinglées en tête (dans leur ordre), puis le reste par date.
             val (ep, reste) = l.toList().partition { e.estEpinglee(it) }
-            ep.sortedBy { e.epinglees.indexOf(it.cle) } + reste
+            val triees = ep.sortedBy { e.epinglees.indexOf(it.cle) } + reste
+            // Pendant une recherche : d'abord les discussions à deux avec la personne cherchée, puis les groupes à son nom,
+            // puis les conversations où le texte apparaît
+            if (r.isEmpty()) triees
+            else triees.sortedBy { c -> if (rangNom(c.nom, rn) == null) 2 else if (c.estGroupe) 1 else 0 }
         }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /** Si la vue filtrée ne trouve rien : résultats dans toute la messagerie (autres messageries, espaces, archives). */
