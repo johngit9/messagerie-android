@@ -102,6 +102,9 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import fr.messagerie.unifiee.Lecteur
 import fr.messagerie.unifiee.MaReaction
 import fr.messagerie.unifiee.Reaction
+import fr.messagerie.unifiee.Teintes
+import fr.messagerie.unifiee.cleEmoji
+import fr.messagerie.unifiee.sansTeinte
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -139,6 +142,7 @@ import fr.messagerie.unifiee.Moteur
 import fr.messagerie.unifiee.Ollama
 import fr.messagerie.unifiee.Source
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -177,6 +181,8 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
     // Versions précédentes du texte avant chaque modification par l'IA (pour revenir en arrière)
     var versionsIA by remember(c.cle) { mutableStateOf(listOf<String>()) }
     var saisieAgrandie by rememberSaveable(c.cle) { mutableStateOf(false) }
+    // Icônes de la saisie passées sous le texte (texte de plus d'une ligne) ; elles reviennent quand le champ est vidé
+    var iconesDessous by rememberSaveable(c.cle) { mutableStateOf(false) }
     // Champ de saisie avec position du curseur (pour les mentions @)
     var champ by remember(c.cle) { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue("")) }
     // Correcteur d'orthographe du téléphone (sur l'appareil, rien n'est envoyé)
@@ -334,6 +340,17 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
                 if (courant == m.cle && !rechercheOuverte) courant = null
             } }
         }
+    }
+
+    // Ouverte depuis une notification : on va au message notifié (conversation déjà affichée comprise)
+    val messageNotifie by fr.messagerie.unifiee.Raccourcis.messageDemande.collectAsState()
+    LaunchedEffect(messageNotifie, c.cle) {
+        val cleMessage = messageNotifie?.takeIf { it.first == c.cle }?.second ?: return@LaunchedEffect
+        // Historique pas encore lu : on l'attend, sinon l'affichage reviendrait en bas
+        kotlinx.coroutines.withTimeoutOrNull(3000) { androidx.compose.runtime.snapshotFlow { historique.any { it.cle == cleMessage } }.first { it } }
+        filOuvert = historique.firstOrNull { it.cle == cleMessage }?.fil?.takeIf { f -> historique.any { it.cle == f } }
+        allerAuMessage(cleMessage)
+        fr.messagerie.unifiee.Raccourcis.messageDemande.value = null
     }
 
     // Pièces jointes : photo / vidéo, fichier, contact. Rien ne part avant l'appui sur « Envoyer » de l'aperçu.
@@ -908,112 +925,131 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
                             else androidx.compose.ui.text.input.TextFieldValue(brouillon, androidx.compose.ui.text.TextRange(brouillon.length))
                         val fautesActuelles = if (fautes.first == brouillon) fautes.second else emptyList()
                         val rougeFaute = MaterialTheme.colorScheme.error
-                        // Barre de saisie d'une ligne (comme Messages) : trombone et IA dans la pastille, qui grandit avec le texte
-                        Surface(shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest, modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(horizontal = 2.dp)) {
-                                if (Moteur.imagePossible(c)) Box {
-                                    IconButton(onClick = { menuJoindre = true }) { Icon(Icons.Outlined.AddCircleOutline, "Joindre", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
-                                    DropdownMenu(expanded = menuJoindre, onDismissRequest = { menuJoindre = false }) {
-                                        DropdownMenuItem(text = { Text("Prendre une photo") }, leadingIcon = { Icon(Icons.Outlined.PhotoCamera, null) }, onClick = {
-                                            menuJoindre = false; prendreUnePhoto()
-                                        })
-                                        DropdownMenuItem(text = { Text("Photo ou vidéo") }, leadingIcon = { Icon(Icons.Outlined.Image, null) }, onClick = {
-                                            menuJoindre = false
-                                            choisirMedia.launch(androidx.activity.result.PickVisualMediaRequest(
-                                                androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-                                        })
-                                        DropdownMenuItem(text = { Text("Fichier") }, leadingIcon = { Icon(Icons.Outlined.Description, null) }, onClick = {
-                                            menuJoindre = false; choisirFichier.launch(arrayOf("*/*"))
-                                        })
-                                        DropdownMenuItem(text = { Text("Contact") }, leadingIcon = { Icon(Icons.Outlined.Person, null) }, onClick = {
-                                            menuJoindre = false; joindreContact()
-                                        })
-                                        if (c.source != Source.TEAMS) DropdownMenuItem(text = { Text("Programmer l'envoi") }, leadingIcon = { Icon(Icons.Outlined.Schedule, null) }, onClick = {
-                                            menuJoindre = false
-                                            if (brouillon.isBlank()) afficher("Écrivez d'abord le message, puis choisissez l'heure") else choixHeure = true
-                                        })
-                                    }
-                                } else Spacer(Modifier.width(14.dp))
-                                androidx.compose.foundation.text.BasicTextField(
-                                    value = valeurChamp, onValueChange = { champ = it; brouillon = it.text }, enabled = !iaEnCours,
-                                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-                                    cursorBrush = androidx.compose.ui.graphics.SolidColor(c.source.teinte()),
-                                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                                        capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences,
-                                        autoCorrectEnabled = true, keyboardType = androidx.compose.ui.text.input.KeyboardType.Text),
-                                    // Fautes soulignées en rouge
-                                    visualTransformation = if (fautesActuelles.isEmpty()) androidx.compose.ui.text.input.VisualTransformation.None
-                                        else androidx.compose.ui.text.input.VisualTransformation { texte ->
-                                            val souligne = androidx.compose.ui.text.SpanStyle(color = rougeFaute,
-                                                textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)
-                                            val a = androidx.compose.ui.text.buildAnnotatedString {
-                                                append(texte)
-                                                fautesActuelles.forEach { f -> if (f.fin <= texte.length) addStyle(souligne, f.debut, f.fin) }
+                        // Barre de saisie (comme Messages) : une ligne avec les icônes autour du texte ; dès que le texte
+                        // dépasse une ligne, les icônes passent dessous et le texte prend toute la largeur
+                        val dessous = iconesDessous || saisieAgrandie
+                        LaunchedEffect(brouillon.isEmpty()) { if (brouillon.isEmpty()) iconesDessous = false }
+                        val boutonJoindre: @Composable () -> Unit = {
+                            if (Moteur.imagePossible(c)) Box {
+                                IconButton(onClick = { menuJoindre = true }) { Icon(Icons.Outlined.AddCircleOutline, "Joindre", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                                DropdownMenu(expanded = menuJoindre, onDismissRequest = { menuJoindre = false }) {
+                                    DropdownMenuItem(text = { Text("Prendre une photo") }, leadingIcon = { Icon(Icons.Outlined.PhotoCamera, null) }, onClick = {
+                                        menuJoindre = false; prendreUnePhoto()
+                                    })
+                                    DropdownMenuItem(text = { Text("Photo ou vidéo") }, leadingIcon = { Icon(Icons.Outlined.Image, null) }, onClick = {
+                                        menuJoindre = false
+                                        choisirMedia.launch(androidx.activity.result.PickVisualMediaRequest(
+                                            androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                                    })
+                                    DropdownMenuItem(text = { Text("Fichier") }, leadingIcon = { Icon(Icons.Outlined.Description, null) }, onClick = {
+                                        menuJoindre = false; choisirFichier.launch(arrayOf("*/*"))
+                                    })
+                                    DropdownMenuItem(text = { Text("Contact") }, leadingIcon = { Icon(Icons.Outlined.Person, null) }, onClick = {
+                                        menuJoindre = false; joindreContact()
+                                    })
+                                    if (c.source != Source.TEAMS) DropdownMenuItem(text = { Text("Programmer l'envoi") }, leadingIcon = { Icon(Icons.Outlined.Schedule, null) }, onClick = {
+                                        menuJoindre = false
+                                        if (brouillon.isBlank()) afficher("Écrivez d'abord le message, puis choisissez l'heure") else choixHeure = true
+                                    })
+                                }
+                            }
+                        }
+                        val boutonsDroite: @Composable () -> Unit = {
+                            // Émoticônes : insérées là où se trouve le curseur
+                            IconButton(onClick = { choixEmojis = true }, enabled = !iaEnCours) {
+                                Icon(Icons.Outlined.EmojiEmotions, "Insérer une émoticône", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            // Texte long : agrandir / réduire la zone
+                            if (saisieAgrandie || brouillon.length > 120 || brouillon.count { it == '\n' } >= 3)
+                                IconButton(onClick = { saisieAgrandie = !saisieAgrandie }) {
+                                    Icon(if (saisieAgrandie) Icons.Outlined.CloseFullscreen else Icons.Outlined.OpenInFull,
+                                        if (saisieAgrandie) "Réduire la zone de saisie" else "Agrandir la zone de saisie", modifier = Modifier.size(18.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            // Champ vide : réponses rapides ; sinon, améliorer avec l'IA
+                            if (brouillon.isBlank() && !iaEnCours) IconButton(onClick = { reponsesRapides = true }) {
+                                Icon(Icons.Outlined.Bolt, "Réponses rapides", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            else if (Moteur.cfg.ollamaConfigure) Box {
+                                IconButton(onClick = { menuIA = true }, enabled = brouillon.isNotBlank() && !iaEnCours) {
+                                    if (iaEnCours) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                                    else Icon(Icons.Outlined.AutoAwesome, "Améliorer avec l'IA", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                DropdownMenu(expanded = menuIA, onDismissRequest = { menuIA = false }) {
+                                    Ollama.Facon.entries.forEach { f ->
+                                        DropdownMenuItem(text = { Text(f.libelle) }, onClick = {
+                                            menuIA = false
+                                            val avant = brouillon
+                                            iaEnCours = true
+                                            portee.launch {
+                                                val r = Moteur.ameliorer(avant, f, c)
+                                                iaEnCours = false
+                                                if (r != null) { versionsIA = versionsIA + avant; brouillon = r } else afficher("L'IA n'a pas répondu")
                                             }
-                                            androidx.compose.ui.text.input.TransformedText(a, androidx.compose.ui.text.input.OffsetMapping.Identity)
-                                        },
-                                    minLines = if (saisieAgrandie) 8 else 1, maxLines = if (saisieAgrandie) 16 else 6,
-                                    // Collé, glissé-déposé ou venu du clavier (GIF, autocollants) : image ou fichier, aperçu,
-                                    // envoyé seulement sur « Envoyer »
-                                    modifier = Modifier.weight(1f).padding(vertical = 13.dp).contentReceiver { contenu ->
-                                        val clip = contenu.clipEntry.clipData
-                                        val uri = (0 until clip.itemCount).firstNotNullOfOrNull { clip.getItemAt(it).uri }
-                                        if (uri == null || !Moteur.imagePossible(c)) contenu
-                                        else {
-                                            runCatching {
-                                                val type = ctxVocal.contentResolver.getType(uri)
-                                                // Fichier collé ou glissé (PDF, document…) : aperçu de pièce jointe
-                                                if (type != null && !type.startsWith("image/")) { chargerFichier(uri); return@runCatching }
-                                                val mime = type ?: "image/gif"
-                                                val octets = ctxVocal.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("illisible")
-                                                imageCollee = octets to mime
-                                                commeAutocollant = mime == "image/webp" && Moteur.autocollantPossible(c)
-                                            }.onFailure { afficher("Impossible d'ajouter l'image du clavier") }
-                                            null
-                                        }
-                                    },
-                                    decorationBox = { champTexte ->
-                                        Box {
-                                            if (brouillon.isEmpty()) Text(if (c.source == Source.SMS) "Message SMS" else "Message ${c.source.id}",
-                                                style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                                            champTexte()
-                                        }
-                                    },
-                                )
-                                // Émoticônes : insérées là où se trouve le curseur
-                                IconButton(onClick = { choixEmojis = true }, enabled = !iaEnCours) {
-                                    Icon(Icons.Outlined.EmojiEmotions, "Insérer une émoticône", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                // Texte long : agrandir / réduire la zone
-                                if (saisieAgrandie || brouillon.length > 120 || brouillon.count { it == '\n' } >= 3)
-                                    IconButton(onClick = { saisieAgrandie = !saisieAgrandie }) {
-                                        Icon(if (saisieAgrandie) Icons.Outlined.CloseFullscreen else Icons.Outlined.OpenInFull,
-                                            if (saisieAgrandie) "Réduire la zone de saisie" else "Agrandir la zone de saisie", modifier = Modifier.size(18.dp),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        })
                                     }
-                                // Champ vide : réponses rapides ; sinon, améliorer avec l'IA
-                                if (brouillon.isBlank() && !iaEnCours) IconButton(onClick = { reponsesRapides = true }) {
-                                    Icon(Icons.Outlined.Bolt, "Réponses rapides", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                                else if (Moteur.cfg.ollamaConfigure) Box {
-                                    IconButton(onClick = { menuIA = true }, enabled = brouillon.isNotBlank() && !iaEnCours) {
-                                        if (iaEnCours) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                                        else Icon(Icons.Outlined.AutoAwesome, "Améliorer avec l'IA", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    DropdownMenu(expanded = menuIA, onDismissRequest = { menuIA = false }) {
-                                        Ollama.Facon.entries.forEach { f ->
-                                            DropdownMenuItem(text = { Text(f.libelle) }, onClick = {
-                                                menuIA = false
-                                                val avant = brouillon
-                                                iaEnCours = true
-                                                portee.launch {
-                                                    val r = Moteur.ameliorer(avant, f, c)
-                                                    iaEnCours = false
-                                                    if (r != null) { versionsIA = versionsIA + avant; brouillon = r } else afficher("L'IA n'a pas répondu")
+                            }
+                        }
+                        Surface(shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest, modifier = Modifier.weight(1f)) {
+                            Column {
+                                Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(horizontal = 2.dp)) {
+                                    if (!dessous && Moteur.imagePossible(c)) boutonJoindre() else Spacer(Modifier.width(14.dp))
+                                    androidx.compose.foundation.text.BasicTextField(
+                                        value = valeurChamp, onValueChange = { champ = it; brouillon = it.text }, enabled = !iaEnCours,
+                                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                                        cursorBrush = androidx.compose.ui.graphics.SolidColor(c.source.teinte()),
+                                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                            capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences,
+                                            autoCorrectEnabled = true, keyboardType = androidx.compose.ui.text.input.KeyboardType.Text),
+                                        // Fautes soulignées en rouge
+                                        visualTransformation = if (fautesActuelles.isEmpty()) androidx.compose.ui.text.input.VisualTransformation.None
+                                            else androidx.compose.ui.text.input.VisualTransformation { texte ->
+                                                val souligne = androidx.compose.ui.text.SpanStyle(color = rougeFaute,
+                                                    textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)
+                                                val a = androidx.compose.ui.text.buildAnnotatedString {
+                                                    append(texte)
+                                                    fautesActuelles.forEach { f -> if (f.fin <= texte.length) addStyle(souligne, f.debut, f.fin) }
                                                 }
-                                            })
-                                        }
-                                    }
+                                                androidx.compose.ui.text.input.TransformedText(a, androidx.compose.ui.text.input.OffsetMapping.Identity)
+                                            },
+                                        minLines = if (saisieAgrandie) 8 else 1, maxLines = if (saisieAgrandie) 16 else 6,
+                                        // Collé, glissé-déposé ou venu du clavier (GIF, autocollants) : image ou fichier, aperçu,
+                                        // envoyé seulement sur « Envoyer »
+                                        onTextLayout = { r -> if (r.lineCount >= 2 && brouillon.isNotEmpty()) iconesDessous = true },
+                                        modifier = Modifier.weight(1f)
+                                            .padding(top = if (dessous) 12.dp else 13.dp, bottom = if (dessous) 2.dp else 13.dp).contentReceiver { contenu ->
+                                            val clip = contenu.clipEntry.clipData
+                                            val uri = (0 until clip.itemCount).firstNotNullOfOrNull { clip.getItemAt(it).uri }
+                                            if (uri == null || !Moteur.imagePossible(c)) contenu
+                                            else {
+                                                runCatching {
+                                                    val type = ctxVocal.contentResolver.getType(uri)
+                                                    // Fichier collé ou glissé (PDF, document…) : aperçu de pièce jointe
+                                                    if (type != null && !type.startsWith("image/")) { chargerFichier(uri); return@runCatching }
+                                                    val mime = type ?: "image/gif"
+                                                    val octets = ctxVocal.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("illisible")
+                                                    imageCollee = octets to mime
+                                                    commeAutocollant = mime == "image/webp" && Moteur.autocollantPossible(c)
+                                                }.onFailure { afficher("Impossible d'ajouter l'image du clavier") }
+                                                null
+                                            }
+                                        },
+                                        decorationBox = { champTexte ->
+                                            Box {
+                                                if (brouillon.isEmpty()) Text(if (c.source == Source.SMS) "Message SMS" else "Message ${c.source.id}",
+                                                    style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                                champTexte()
+                                            }
+                                        },
+                                    )
+                                    if (!dessous) boutonsDroite() else Spacer(Modifier.width(12.dp))
+                                }
+                                // Icônes sous le texte (texte long)
+                                if (dessous) Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    if (Moteur.imagePossible(c)) boutonJoindre()
+                                    Spacer(Modifier.weight(1f))
+                                    boutonsDroite()
                                 }
                             }
                         }
@@ -1173,7 +1209,8 @@ private fun PastilleAuteur(nom: String) {
     }
 }
 
-private val emojisRapides = listOf("👍", "❤️", "😂", "😮", "😢", "🙏", "✅")
+private val emojisRapides = listOf("👍", "❤️", "😂", "😮", "😢", "🙏", "✅", "👀",
+    "🚀", "🎉", "🔥", "👏", "💪", "👌", "🤝")
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
@@ -1211,10 +1248,12 @@ private fun Bulle(
         val haut = if (afficherAuteur) 18.dp else 5.dp
         val bas = if (dernier) 18.dp else 5.dp
         val forme = if (moi) RoundedCornerShape(18.dp, haut, bas, 18.dp) else RoundedCornerShape(haut, 18.dp, 18.dp, bas)
+        // Texte affiché et liens (Markdown [texte](adresse), HTML <a href>, adresses écrites en clair)
+        val textes = remember(m.texte, m.html) { analyserTexte(m.texte, m.html) }
         Column(
             Modifier.widthIn(max = 300.dp)
                 .background(if (m.type == "autocollant") Color.Transparent else if (moi) c.source.teinte() else MaterialTheme.colorScheme.surfaceContainerHigh, forme)
-                .combinedClickable(onClick = { if (modeSelection) basculer() else ouvrirLien(m.texte, ctx) }, onLongClick = { if (modeSelection) basculer() else menu = true })
+                .combinedClickable(onClick = { if (modeSelection) basculer() else textes.liens.firstOrNull()?.let { ouvrirUrl(ctx, it.url) } }, onLongClick = { if (modeSelection) basculer() else menu = true })
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
             val couleur = if (moi && m.type != "autocollant") Color.White else MaterialTheme.colorScheme.onSurface
@@ -1233,10 +1272,10 @@ private fun Bulle(
                 "video" -> VideoMessage(m, couleur, afficherMessage, appuiLong)
                 "fichier" -> FichierMessage(m, couleur, afficherMessage, appuiLong)
                 else -> {
-                    Text(m.html?.let { texteMisEnForme(it, m.texte, couleur) } ?: avecLiens(m.texte, couleur), color = couleur)
+                    Text(texteAvecLiens(textes, couleur, ctx), color = couleur)
                     // Aperçu du premier lien (titre, description, image de la page)
                     // Contact connu : aperçu chargé tout de suite ; inconnu : domaine bien visible, aperçu seulement à la demande
-                    LIEN.find(m.texte)?.let { ApercuLien(urlComplete(it.value), moi, couleur, LocalContactConnu.current) }
+                    textes.liens.firstOrNull { it.url.startsWith("http", ignoreCase = true) }?.let { ApercuLien(it.url, moi, couleur, LocalContactConnu.current) }
                     // Traduction (IA sur votre serveur), sous le texte d'origine
                     Moteur.traductions.collectAsState().value[m.cle]?.let { tr ->
                         val (texteTraduit, langue) = tr.substringBefore('\u0000') to tr.substringAfter('\u0000', "")
@@ -1271,9 +1310,17 @@ private fun Bulle(
         // Réactions de tous (contacts et vous, y compris depuis les applis officielles) : emoji → auteurs
         val autres = reactions.filter { !it.deMoi }.distinctBy { it.auteur + it.emoji }
         if (autres.isNotEmpty() || monEmoji != null) {
-            val auteurs = LinkedHashMap<String, MutableList<String>>()
-            if (monEmoji != null) auteurs.getOrPut(monEmoji) { ArrayList() }.add("Vous")
-            autres.forEach { auteurs.getOrPut(it.emoji) { ArrayList() }.add(it.auteur) }
+            // Variantes d'une même émoticône (FE0F, teinte de peau) regroupées ; la forme la plus utilisée est affichée
+            // et renvoyée au toucher, pour que les autres applis regroupent aussi.
+            val parCle = LinkedHashMap<String, MutableList<Pair<String, String>>>()
+            if (monEmoji != null) parCle.getOrPut(cleEmoji(monEmoji)) { ArrayList() }.add(monEmoji to "Vous")
+            autres.forEach { parCle.getOrPut(cleEmoji(it.emoji)) { ArrayList() }.add(it.emoji to it.auteur) }
+            val auteurs = parCle.values.associate { l ->
+                // La vôtre s'affiche dans sa couleur ; toucher celle d'un autre envoie la forme sans couleur
+                val forme = monEmoji?.takeIf { m -> cleEmoji(m) == cleEmoji(l.first().first) }
+                    ?: l.groupingBy { sansTeinte(it.first) }.eachCount().maxByOrNull { it.value }!!.key
+                forme to l.map { it.second }.distinct()
+            }
             val groupes = auteurs.mapValues { it.value.size }
             var detailReactions by remember { mutableStateOf(false) }
             if (detailReactions) AlertDialog(
@@ -1297,13 +1344,16 @@ private fun Bulle(
             )
             FlowRow(Modifier.padding(top = 2.dp, start = 4.dp, end = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 groupes.forEach { (emoji, n) ->
-                    val aMoi = emoji == monEmoji
+                    val aMoi = monEmoji != null && cleEmoji(emoji) == cleEmoji(monEmoji)
                     Text(
                         emoji + if (n > 1) " $n" else "", fontSize = 13.sp,
                         modifier = Modifier
                             .background(if (aMoi) c.source.teinte().copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp))
                             .border(1.dp, if (aMoi) c.source.teinte() else MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
-                            .clickable { detailReactions = true }
+                            // Toucher : ajoute (ou retire) la vôtre ; appui long : qui a réagi
+                            .combinedClickable(
+                                onClick = { if (modeSelection) basculer() else reagir(if (aMoi) null else emoji) },
+                                onLongClick = { detailReactions = true })
                             .padding(horizontal = 8.dp, vertical = 2.dp),
                     )
                 }
@@ -1318,7 +1368,7 @@ private fun Bulle(
         modifier = modifier?.let { f -> { menu = false; f() } }, traduire = { menu = false; traduire() })
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun FeuilleMessage(m: Message, c: Conversation, monEmoji: String?, fermer: () -> Unit,
                            reagir: (String?) -> Unit, repondre: () -> Unit, copier: () -> Unit, selectionner: () -> Unit, supprimer: () -> Unit,
@@ -1326,6 +1376,9 @@ private fun FeuilleMessage(m: Message, c: Conversation, monEmoji: String?, ferme
                            transferer: () -> Unit = {}) {
     var partie by remember { mutableStateOf(false) }
     var toutes by remember { mutableStateOf(false) }
+    // Réaction rapide dont on choisit la couleur
+    var aTeinter by remember { mutableStateOf<String?>(null) }
+    val couleur = CatalogueEmojis.teinte(LocalContext.current)
     if (partie) { DialogueSelectionTexte(m.texte) { partie = false; fermer() }; return }
     // Toutes les émoticônes, pour réagir avec une autre que les rapides
     if (toutes) { FeuilleEmojis("Réagir", fermer = fermer, actuelle = monEmoji, teinte = c.source.teinte()) { e -> reagir(if (e == monEmoji) null else e) }; return }
@@ -1333,18 +1386,24 @@ private fun FeuilleMessage(m: Message, c: Conversation, monEmoji: String?, ferme
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp)) {
             Text("Réagir", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 20.dp))
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            // Deux rangées de huit, le « + » en dernier
+            FlowRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(4.dp), maxItemsInEachRow = 8) {
                 emojisRapides.forEach { emoji ->
-                    val choisi = emoji == monEmoji
+                    val choisi = monEmoji != null && cleEmoji(emoji) == cleEmoji(monEmoji)
                     Box(
                         Modifier.size(42.dp)
                             .background(if (choisi) c.source.teinte().copy(alpha = 0.2f) else Color.Transparent, CircleShape)
-                            .clickable { reagir(if (choisi) null else emoji) },
+                            .clickable {
+                                if (choisi) { reagir(null) }
+                                else if (Teintes.possibles(emoji)) { aTeinter = if (aTeinter == emoji) null else emoji }
+                                else { reagir(emoji) }
+                            },
                         contentAlignment = Alignment.Center,
-                    ) { Text(emoji, fontSize = 24.sp) }
+                    ) { Text(if (choisi) monEmoji!! else Teintes.appliquer(couleur, emoji), fontSize = 24.sp) }
                 }
                 // Votre réaction actuelle si elle n'est pas parmi les rapides, sinon « + » pour toutes les émoticônes
-                val autre = monEmoji?.takeIf { it !in emojisRapides }
+                val autre = monEmoji?.takeIf { e -> emojisRapides.none { cleEmoji(it) == cleEmoji(e) } }
                 Box(
                     Modifier.size(42.dp)
                         .background(if (autre != null) c.source.teinte().copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant, CircleShape)
@@ -1353,6 +1412,7 @@ private fun FeuilleMessage(m: Message, c: Conversation, monEmoji: String?, ferme
                     contentAlignment = Alignment.Center,
                 ) { if (autre != null) Text(autre, fontSize = 24.sp) else Icon(Icons.Outlined.Add, null) }
             }
+            aTeinter?.let { base -> RangeeTeintes(base) { reagir(it) } }
             Text(
                 if (Moteur.reactionTransmissible(m, c)) "Votre réaction sera envoyée au contact."
                 else "Votre réaction restera sur ce téléphone.",
@@ -1384,8 +1444,9 @@ private fun LecteurVocal(m: Message, couleur: Color) {
     val actif = etat.cle == m.cle
     val dureeMs = if (actif && etat.duree > 0) etat.duree else ((m.duree ?: 0.0) * 1000).toInt()
     val position = if (actif) etat.position else 0
-    Column(Modifier.width(220.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    // Largeur minimale du lecteur ; la transcription prend toute la largeur de la bulle
+    Column(Modifier.widthIn(min = 240.dp)) {
+        Row(Modifier.width(240.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(40.dp).background(couleur.copy(alpha = 0.15f), CircleShape).clickable { Lecteur.basculer(m) },
                 contentAlignment = Alignment.Center) {
                 when {
@@ -1420,6 +1481,8 @@ private fun LecteurVocal(m: Message, couleur: Color) {
                             .semantics { contentDescription = "Vitesse de lecture" })
                 }
             }
+            // Haut-parleur ↔ écouteur (casque s'il est branché) ; le vocal en cours reprend au même endroit
+            BoutonSortieAudio(couleur, Modifier.size(44.dp)) { Lecteur.changerSortie() }
         }
         if (actif && etat.erreur != null) Text(etat.erreur!!, fontSize = 11.sp, color = couleur, fontStyle = FontStyle.Italic)
         // Transcription (sur le téléphone ; rien n'est envoyé au contact)
@@ -1427,11 +1490,12 @@ private fun LecteurVocal(m: Message, couleur: Color) {
         val transcrit = Moteur.transcriptionConnue(m)
         val portee = rememberCoroutineScope()
         var enCours by remember(m.cle) { mutableStateOf(false) }
+        var avancement by remember(m.cle) { mutableStateOf("") }
         var erreur by remember(m.cle) { mutableStateOf<String?>(null) }
         fun lancer() {
-            enCours = true; erreur = null
+            enCours = true; erreur = null; avancement = ""
             portee.launch {
-                runCatching { fr.messagerie.unifiee.Transcripteur.transcrire(m) }
+                runCatching { fr.messagerie.unifiee.Transcripteur.transcrire(m) { avancement = it } }
                     .onSuccess { t -> if (t.isBlank()) erreur = "Aucune parole reconnue" else Moteur.noterTranscription(m, t) }
                     .onFailure { erreur = "Transcription impossible : " + (it.message ?: it.toString()) }
                 enCours = false
@@ -1440,18 +1504,35 @@ private fun LecteurVocal(m: Message, couleur: Color) {
         val micro = androidx.activity.compose.rememberLauncherForActivityResult(
             androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { ok -> if (ok) lancer() else erreur = "Autorisez le micro pour transcrire" }
         val ctx = LocalContext.current
+        fun demander() {
+            val ok = androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.RECORD_AUDIO) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (ok) lancer() else micro.launch(android.Manifest.permission.RECORD_AUDIO)
+        }
         when {
-            transcrit != null -> Text("« $transcrit »", fontSize = 13.sp, color = couleur, fontStyle = FontStyle.Italic, modifier = Modifier.padding(top = 6.dp))
-            enCours -> Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            enCours -> Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = couleur)
-                Spacer(Modifier.width(6.dp)); Text("Transcription…", fontSize = 12.sp, color = couleur)
+                Spacer(Modifier.width(6.dp)); Text("Transcription… $avancement".trim(), fontSize = 12.sp, color = couleur)
+            }
+            // Transcription en entier, en paragraphes, sélectionnable (copier une partie)
+            transcrit != null -> Column(
+                Modifier.padding(top = 8.dp).clip(RoundedCornerShape(10.dp)).background(couleur.copy(alpha = 0.08f))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.TextFields, null, tint = couleur.copy(alpha = 0.7f), modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Transcription", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = couleur.copy(alpha = 0.7f), modifier = Modifier.weight(1f))
+                    if (fr.messagerie.unifiee.Transcripteur.possible) Text("Refaire", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = couleur,
+                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { demander() }.padding(horizontal = 6.dp, vertical = 4.dp))
+                }
+                Spacer(Modifier.size(2.dp))
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    Text(transcrit, fontSize = 15.sp, lineHeight = 21.sp, color = couleur)
+                }
             }
             fr.messagerie.unifiee.Transcripteur.possible -> Text("Transcrire", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = couleur,
-                modifier = Modifier.padding(top = 4.dp).clickable {
-                    val ok = androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.RECORD_AUDIO) ==
-                        android.content.pm.PackageManager.PERMISSION_GRANTED
-                    if (ok) lancer() else micro.launch(android.Manifest.permission.RECORD_AUDIO)
-                }.padding(horizontal = 4.dp, vertical = 6.dp))
+                modifier = Modifier.padding(top = 4.dp).clickable { demander() }.padding(horizontal = 4.dp, vertical = 6.dp))
         }
         erreur?.let { Text(it, fontSize = 11.sp, color = couleur, fontStyle = FontStyle.Italic) }
     }
@@ -1553,35 +1634,62 @@ private val LIEN = Regex("""(?i)(?<![@\w.\-/])((?:https?://|www\.)[^\s<>"']*[^\s
 /** Adresse complète d'un lien trouvé dans le texte (https:// ajouté s'il manque). */
 private fun urlComplete(brut: String) = if (Regex("(?i)^https?://").containsMatchIn(brut)) brut else "https://$brut"
 
-/** Texte avec liens web cliquables (soulignés), ouverts dans le navigateur. */
-/** Appui sur une bulle qui contient un lien : ouvre le premier lien (appel Jitsi dans l'appli, sinon navigateur). */
-private fun ouvrirLien(t: String, ctx: Context) {
-    val brut = LIEN.find(t)?.value ?: return
-    val url = urlComplete(brut)
-    val hote = runCatching { android.net.Uri.parse(url).host }.getOrNull()
-    if (hote != null && (hote == "meet.jit.si" || hote == runCatching { android.net.Uri.parse(Moteur.cfg.jitsi).host }.getOrNull()))
-        fr.messagerie.unifiee.AppelJitsi.ouvrir(Moteur.app, url)
-    else runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }
+/** Texte affiché d'un message, ses liens et ses passages stylés. */
+private class TexteMessage(val texte: String, val liens: List<fr.messagerie.unifiee.Liens.Lien>,
+                           val passages: List<fr.messagerie.unifiee.MiseEnForme.Passage>)
+
+/**
+ * Lit le texte d'un message : HTML reçu (liens <a href> et styles) s'il y en a, sinon le texte brut
+ * dont les liens Markdown [texte](adresse) n'affichent que le texte ; puis les adresses écrites en clair.
+ */
+private fun analyserTexte(brut: String, html: String?): TexteMessage {
+    val lu = html?.let { fr.messagerie.unifiee.MiseEnForme.lire(it) }
+    val (texte, explicites) = if (lu != null) lu.texte to lu.liens else fr.messagerie.unifiee.Liens.markdown(brut)
+    val liens = ArrayList(explicites.map { if (Regex("(?i)^(https?|mailto|tel|geo):").containsMatchIn(it.url)) it else it.copy(url = urlComplete(it.url)) })
+    for (r in LIEN.findAll(texte)) {
+        val d = r.range.first; val f = r.range.last + 1
+        if (explicites.none { d < it.fin && f > it.debut }) liens += fr.messagerie.unifiee.Liens.Lien(d, f, urlComplete(r.value))
+    }
+    liens.sortBy { it.debut }
+    return TexteMessage(texte, liens, lu?.passages.orEmpty())
 }
 
-private fun avecLiens(t: String, couleur: Color): androidx.compose.ui.text.AnnotatedString =
+/** Ouvre une adresse : appel Jitsi dans l'appli, sinon l'appli qui la gère (navigateur, LinkedIn…). */
+private fun ouvrirUrl(ctx: Context, url: String) {
+    val uri = android.net.Uri.parse(url)
+    val hote = uri.host
+    if (hote != null && (hote == "meet.jit.si" || hote == runCatching { android.net.Uri.parse(Moteur.cfg.jitsi).host }.getOrNull())) {
+        fr.messagerie.unifiee.AppelJitsi.ouvrir(Moteur.app, url); return
+    }
+    val i = android.content.Intent(android.content.Intent.ACTION_VIEW, uri)
+        .addCategory(android.content.Intent.CATEGORY_BROWSABLE)
+    if (ctx !is android.app.Activity) i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { ctx.startActivity(i) }.onFailure {
+        android.widget.Toast.makeText(ctx, "Aucune appli pour ouvrir ce lien", android.widget.Toast.LENGTH_SHORT).show()
+    }
+}
+
+/** Texte avec ses styles et ses liens cliquables (soulignés). */
+private fun texteAvecLiens(t: TexteMessage, couleur: Color, ctx: Context): androidx.compose.ui.text.AnnotatedString =
     androidx.compose.ui.text.buildAnnotatedString {
-        var i = 0
-        for (r in LIEN.findAll(t)) {
-            append(t.substring(i, r.range.first))
-            val url = urlComplete(r.value)
-            val style = androidx.compose.ui.text.TextLinkStyles(androidx.compose.ui.text.SpanStyle(color = couleur,
-                textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline))
-            val hote = runCatching { android.net.Uri.parse(url).host }.getOrNull()
-            val jitsi = hote != null && (hote == "meet.jit.si" || hote == runCatching { android.net.Uri.parse(Moteur.cfg.jitsi).host }.getOrNull())
-            // Lien d'appel Jitsi : l'appel s'ouvre dans l'appli ; les autres liens dans le navigateur
-            if (jitsi) withLink(androidx.compose.ui.text.LinkAnnotation.Clickable("jitsi", style) {
-                fr.messagerie.unifiee.AppelJitsi.ouvrir(Moteur.app, url)
-            }) { append(r.value) }
-            else withLink(androidx.compose.ui.text.LinkAnnotation.Url(url, style)) { append(r.value) }
-            i = r.range.last + 1
+        append(t.texte)
+        for (p in t.passages) {
+            val style = when (p.style) {
+                fr.messagerie.unifiee.MiseEnForme.Style.GRAS -> androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold)
+                fr.messagerie.unifiee.MiseEnForme.Style.ITALIQUE -> androidx.compose.ui.text.SpanStyle(fontStyle = FontStyle.Italic)
+                fr.messagerie.unifiee.MiseEnForme.Style.BARRE -> androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough)
+                fr.messagerie.unifiee.MiseEnForme.Style.CODE -> androidx.compose.ui.text.SpanStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                    background = couleur.copy(alpha = 0.12f))
+                fr.messagerie.unifiee.MiseEnForme.Style.CITATION -> androidx.compose.ui.text.SpanStyle(fontStyle = FontStyle.Italic, color = couleur.copy(alpha = 0.75f))
+            }
+            if (p.fin <= t.texte.length) addStyle(style, p.debut, p.fin)
         }
-        append(t.substring(i))
+        val styleLien = androidx.compose.ui.text.TextLinkStyles(androidx.compose.ui.text.SpanStyle(color = couleur,
+            textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline))
+        for (l in t.liens) {
+            if (l.fin > t.texte.length || l.fin <= l.debut) continue
+            addLink(androidx.compose.ui.text.LinkAnnotation.Clickable(l.url, styleLien) { ouvrirUrl(ctx, l.url) }, l.debut, l.fin)
+        }
     }
 
 /** Pièce jointe en attente d'envoi ; [contact] = nom et numéros quand c'est une fiche contact. */
@@ -1602,10 +1710,11 @@ private fun ApercuLien(url: String, moi: Boolean, couleur: Color, auto: Boolean)
     }
     val site = remember(url) { runCatching { android.net.Uri.parse(url).host?.removePrefix("www.") }.getOrNull() ?: url }
     val a = apercu
+    val ctx = LocalContext.current
     if (a == null) {
-        // Domaine bien lisible (repérer un faux site) ; l'aperçu ne se charge que sur appui
+        // Domaine bien lisible (repérer un faux site) ; premier appui = charger l'aperçu, ensuite (ou sans aperçu) = ouvrir le lien
         Row(Modifier.padding(top = 6.dp).clip(RoundedCornerShape(10.dp)).background(if (moi) Color.White.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface)
-            .then(if (!demande) Modifier.clickable { demande = true } else Modifier).padding(horizontal = 10.dp, vertical = 6.dp),
+            .clickable { if (!demande) demande = true else ouvrirUrl(ctx, url) }.padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Text("🔗 ", fontSize = 12.sp)
             Text(site, color = couleur, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -1614,10 +1723,9 @@ private fun ApercuLien(url: String, moi: Boolean, couleur: Color, auto: Boolean)
         }
         return
     }
-    val ctx = LocalContext.current
     val fond = if (moi) Color.White.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface
     Column(Modifier.padding(top = 8.dp).widthIn(max = 276.dp).clip(RoundedCornerShape(12.dp)).background(fond)
-        .clickable { runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(a.url))) } }) {
+        .clickable { ouvrirUrl(ctx, url) }) {
         a.image?.let {
             coil3.compose.AsyncImage(model = it, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                 modifier = Modifier.fillMaxWidth().height(140.dp))
@@ -1729,24 +1837,6 @@ private fun Citation(cle: String, moi: Boolean, couleur: Color, c: Conversation,
     }
 }
 
-/** Texte reçu mis en forme (gras, italique, barré, code, citation), liens cliquables. */
-private fun texteMisEnForme(html: String, brut: String, couleur: Color): androidx.compose.ui.text.AnnotatedString {
-    val (texte, passages) = fr.messagerie.unifiee.MiseEnForme.lire(html) ?: return avecLiens(brut, couleur)
-    val base = avecLiens(texte, couleur)
-    return androidx.compose.ui.text.AnnotatedString.Builder(base).apply {
-        for (p in passages) {
-            val style = when (p.style) {
-                fr.messagerie.unifiee.MiseEnForme.Style.GRAS -> androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold)
-                fr.messagerie.unifiee.MiseEnForme.Style.ITALIQUE -> androidx.compose.ui.text.SpanStyle(fontStyle = FontStyle.Italic)
-                fr.messagerie.unifiee.MiseEnForme.Style.BARRE -> androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough)
-                fr.messagerie.unifiee.MiseEnForme.Style.CODE -> androidx.compose.ui.text.SpanStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                    background = couleur.copy(alpha = 0.12f))
-                fr.messagerie.unifiee.MiseEnForme.Style.CITATION -> androidx.compose.ui.text.SpanStyle(fontStyle = FontStyle.Italic, color = couleur.copy(alpha = 0.75f))
-            }
-            if (p.fin <= texte.length) addStyle(style, p.debut, p.fin)
-        }
-    }.toAnnotatedString()
-}
 
 /** Sondage : question, réponses avec le nombre de votes ; toucher une réponse vote (seulement sur votre appui). */
 @Composable

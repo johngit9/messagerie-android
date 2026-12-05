@@ -156,13 +156,15 @@ fun EcranListe(e: Etat, vm: ListeVM, ouvrir: (String) -> Unit, ouvrirReglages: (
                     choisirEspace = { vm.espace.value = it }, choisirSource = { vm.source.value = it },
                     ouvrirTiroir = { portee.launch { tiroir.open() } }, ouvrirReglages = ouvrirReglages,
                     chercher = { vm.recherche.value = it }, choisirVue = { vm.vue.value = it },
-                    rechercheAvancee = { rechercher(vm.recherche.value) })
+                    rechercheAvancee = { rechercher(vm.recherche.value) },
+                    valider = { suggestions.firstOrNull { it.groupe == null && !it.conv.estGroupe }?.let { vm.recherche.value = ""; ouvrir(it.conv.cle) } })
                 else Entete(e, vue, genre, espace, source, visibles.size, recherche,
                     choisirGenre = { vm.genre.value = if (vm.genre.value == it) Genre.Tous else it },
                     choisirEspace = { vm.espace.value = it },
                     ouvrirTiroir = { portee.launch { tiroir.open() } }, ouvrirReglages = ouvrirReglages,
                     chercher = { vm.recherche.value = it }, choisirVue = { vm.vue.value = it },
-                    rechercheAvancee = { rechercher(vm.recherche.value) })
+                    rechercheAvancee = { rechercher(vm.recherche.value) },
+                    valider = { suggestions.firstOrNull { it.groupe == null && !it.conv.estGroupe }?.let { vm.recherche.value = ""; ouvrir(it.conv.cle) } })
                 // Auto-complétion : contacts dont le nom correspond, dès la première lettre
                 if (choisies.isEmpty() && recherche.isNotBlank()) SuggestionsContacts(suggestions) { c -> vm.recherche.value = ""; ouvrir(c.cle) }
                 val pannes by fr.messagerie.unifiee.Surveillance.pannes.collectAsState()
@@ -223,6 +225,7 @@ private fun Entete(
     choisirGenre: (Genre) -> Unit, choisirEspace: (Espace) -> Unit,
     ouvrirTiroir: () -> Unit, ouvrirReglages: () -> Unit, chercher: (String) -> Unit, choisirVue: (Vue) -> Unit,
     rechercheAvancee: () -> Unit = {},
+    valider: () -> Unit = {},
 ) {
     Column(Modifier.statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -279,6 +282,9 @@ private fun Entete(
                 if (recherche.isEmpty()) Text("Rechercher dans tous les messages", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 15.sp)
                 BasicTextField(
                     value = recherche, onValueChange = chercher, singleLine = true,
+                    // Touche Entrée du clavier : ouvre la discussion à deux avec la personne cherchée
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { valider() }),
                     textStyle = TextStyle(fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurface),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary), modifier = Modifier.fillMaxWidth(),
                 )
@@ -737,12 +743,12 @@ private fun BandeauPannes(pannes: List<fr.messagerie.unifiee.Surveillance.Panne>
 
 /** Texte court d'un message pour l'aperçu de la liste (pièces jointes nommées, vocaux transcrits si possible). */
 fun apercuMessage(m: fr.messagerie.unifiee.Message): String = when (m.type) {
-    "audio" -> Moteur.transcriptionConnue(m)?.let { "🎤 « $it »" } ?: ("🎤 Message vocal" + (m.duree?.let { d -> " (" + (d.toInt() / 60) + ":" + "%02d".format(d.toInt() % 60) + ")" } ?: ""))
+    "audio" -> Moteur.transcriptionConnue(m)?.let { "🎤 « ${it.replace(Regex("\\s+"), " ")} »" } ?: ("🎤 Message vocal" + (m.duree?.let { d -> " (" + (d.toInt() / 60) + ":" + "%02d".format(d.toInt() % 60) + ")" } ?: ""))
     "image" -> "📷 " + m.texte.takeIf { it.isNotBlank() && !Regex("""(?i)\.(jpe?g|png|webp|heic|gif)$""").containsMatchIn(it) }.orEmpty().ifEmpty { "Photo" }
     "video" -> "🎬 " + m.texte.takeIf { it.isNotBlank() && !Regex("""(?i)\.(mp4|mov|3gp|webm)$""").containsMatchIn(it) }.orEmpty().ifEmpty { "Vidéo" }
     "fichier" -> "📎 " + m.texte.ifBlank { "Fichier" }
     "autocollant" -> "Autocollant " + m.texte.removePrefix("[autocollant]").trim()
-    else -> m.texte.replace(Regex("\\s+"), " ").trim()
+    else -> fr.messagerie.unifiee.Liens.sansMarkdown(m.texte).replace(Regex("\\s+"), " ").trim()
 }
 
 /** Couleur du bandeau (style « Bandeau »). */
@@ -765,6 +771,7 @@ private fun EnteteCompact(
     choisirGenre: (Genre) -> Unit, choisirEspace: (Espace) -> Unit, choisirSource: (Source?) -> Unit,
     ouvrirTiroir: () -> Unit, ouvrirReglages: () -> Unit, chercher: (String) -> Unit, choisirVue: (Vue) -> Unit,
     rechercheAvancee: () -> Unit,
+    valider: () -> Unit = {},
 ) {
     val cs = MaterialTheme.colorScheme
     val fondHaut = if (bandeau) couleurBandeau() else cs.surface
@@ -802,6 +809,9 @@ private fun EnteteCompact(
                     if (recherche.isEmpty()) Text("Rechercher", color = gris, fontSize = 15.sp)
                     BasicTextField(
                         value = recherche, onValueChange = chercher, singleLine = true,
+                        // Touche Entrée du clavier : ouvre la discussion à deux avec la personne cherchée
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { valider() }),
                         textStyle = TextStyle(fontSize = 15.sp, color = if (bandeau) Color(0xFF15171C) else cs.onSurface),
                         cursorBrush = SolidColor(cs.primary), modifier = Modifier.fillMaxWidth(),
                     )

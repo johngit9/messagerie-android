@@ -122,6 +122,16 @@ class Ollama(private val cfg: Config) {
         return t to j.optString("langue").trim()
     }
 
+    /** Ponctue la transcription d'un vocal (points, virgules, majuscules, paragraphes) sans changer les mots ; null si injoignable. */
+    fun ponctuer(texte: String): String? {
+        val j = chat("Tu remets en forme la transcription automatique d'un message vocal en français. " +
+            "Ajoute la ponctuation (points, virgules, points d'interrogation), les majuscules et les apostrophes manquantes, " +
+            "et coupe en paragraphes quand le sujet change. Ne change, n'ajoute et ne retire AUCUN mot, ne résume pas, ne corrige pas le sens. " +
+            "Réponds en JSON : texte.",
+            texte.take(8000), schema("texte" to "string")) ?: return null
+        return j.optString("texte").trim().takeIf { it.isNotEmpty() }
+    }
+
     /** Vérifie qu'Ollama répond et que le modèle est installé. */
     fun tester(): String {
         val adresses = Config.liste(cfg.ollamaUrls)

@@ -368,6 +368,16 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "archive.db", null, 
         return writableDatabase.update("messages", v, "conv = ? AND de_moi = 0 AND auteur = ?", arrayOf(conv, nomMoi))
     }
 
+    /** Messages reçus archivés sous « Quelqu'un » dans une conversation, les plus récents d'abord. */
+    fun clesInconnus(conv: String, limite: Int): List<String> =
+        readableDatabase.rawQuery("SELECT cle FROM messages WHERE conv = ? AND de_moi = 0 AND auteur = ? ORDER BY date DESC LIMIT $limite", arrayOf(conv, "Quelqu'un"))
+            .lignes { it.getString(0) }
+
+    @Synchronized
+    fun nommerInconnu(cle: String, nom: String) {
+        writableDatabase.update("messages", ContentValues().apply { put("auteur", nom) }, "cle = ? AND auteur = ?", arrayOf(cle, "Quelqu'un"))
+    }
+
     /** Auteurs des messages reçus, par conversation (sert à proposer les membres des groupes dans la recherche). */
     fun auteursParConversation(): Map<String, List<String>> = try {
         readableDatabase.rawQuery("SELECT conv, auteur, MAX(date) AS d FROM messages WHERE de_moi = 0 AND auteur IS NOT NULL AND auteur <> '' GROUP BY conv, auteur ORDER BY d DESC LIMIT 20000", null)
