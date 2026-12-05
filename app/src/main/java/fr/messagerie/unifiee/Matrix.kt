@@ -364,6 +364,9 @@ data class Pont(val prefixe: String, val source: Source, val curseur: String) {
     }
 }
 
+/** Nom affiché de votre discussion avec vous-même, sur chaque messagerie. */
+const val NOM_NOTES_A_MOI = "Notes à moi"
+
 class InfoSalon(val membres: Map<String, String>, val nom: String?, val avatars: Map<String, String> = emptyMap(), val avatarSalon: String? = null)
 
 /**
@@ -408,6 +411,8 @@ class SyncPont(
     val mentionsMoi = HashMap<String, Long>()
     /** Conversations SMS passant par RCS. */
     var rcs: Set<String>? = null
+    /** Votre discussion avec vous-même (« Note to Self » Signal, « Message à soi-même » WhatsApp…), connue après un passage complet. */
+    var notesAMoi: Set<String>? = null
 
     private fun jid(salon: String) = correspondance?.get(salon) ?: salon
     private fun cle(salon: String) = cleConv(pont.source, jid(salon))
@@ -501,15 +506,20 @@ class SyncPont(
         if (pont == Pont.SMS && reparesMoi.add("${pont.curseur}.nonmembre"))
             for (id in infos.keys) runCatching { archive.corrigerMesMessages(cle(id), "Quelqu'un") }
 
+        val soi = HashSet<String>()
         val convs = infos.map { (id, i) ->
             val contacts = i.membres.filter { it.key.startsWith(pont.prefixe) && it.key != moi }
-            val nom = (i.nom ?: contacts.values.sorted().joinToString(", ")).replace(" (WA)", "")
             val j = jid(id)
+            if (estNoteASoi(j, i, contacts.isEmpty(), moi)) soi.add(cle(id))
+            val nom = if (cle(id) in soi) NOM_NOTES_A_MOI else (i.nom ?: contacts.values.sorted().joinToString(", ")).replace(" (WA)", "")
             // Statuts WhatsApp (option de la passerelle) : une conversation à part, en lecture seule
             Conversation(cleConv(pont.source, j), pont.source, j, if (j.startsWith("status@broadcast")) "Statuts WhatsApp" else nom.ifEmpty { pont.source.id },
                 if (correspondance != null) j.endsWith("@g.us") else contacts.size > 1, 0, emptyList())
         }
         archive.enregistrerConversations(convs, garderNoms = correspondance != null)
+        // Noms gardés (WhatsApp) : la discussion avec vous-même prend quand même son nom
+        soi.forEach { runCatching { archive.renommerConversation(it, NOM_NOTES_A_MOI) } }
+        notesAMoi = soi
 
         // Photos de contact : celle du salon (groupes), sinon celle du contact (discussions).
         val photos = HashMap<String, String>()
@@ -563,6 +573,14 @@ class SyncPont(
     private var moiConfig: String? = null
     fun avecMoi(moi: String?) = apply { moiConfig = moi?.takeIf { it.isNotEmpty() } }
     private fun cfg_moi() = moiConfig
+
+    /**
+     * Discussion avec vous-même (Signal « Note to Self », WhatsApp « Message à soi-même », Telegram « Messages enregistrés ») :
+     * discussion à deux dont le seul fantôme est le vôtre. Les passerelles y mettent votre fantôme et le robot, sans autre contact.
+     */
+    private fun estNoteASoi(jid: String, i: InfoSalon, sansContact: Boolean, moi: String?): Boolean =
+        sansContact && moi != null && i.membres.containsKey(moi) && !jid.endsWith("@g.us") && !jid.startsWith("status@") &&
+            pont.source in listOf(Source.SIGNAL, Source.WHATSAPP, Source.TELEGRAM)
 
     /**
      * Expéditeur = vous ? Votre compte, le fantôme « moi », et pour la passerelle SMS tout fantôme

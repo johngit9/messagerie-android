@@ -62,6 +62,7 @@ import fr.messagerie.unifiee.Conversation
 import fr.messagerie.unifiee.Etat
 import fr.messagerie.unifiee.Source
 import fr.messagerie.unifiee.Moteur
+import fr.messagerie.unifiee.NOM_NOTES_A_MOI
 import kotlinx.coroutines.launch
 import java.text.Normalizer
 
@@ -105,8 +106,14 @@ fun EcranNouveau(e: Etat, retour: () -> Unit, ouvrir: (String) -> Unit) {
     val sources = Source.entries.filter { s -> e.conversations.any { it.source == s } }
     val r = normaliser(q)
     val base = e.conversations.filter { c -> filtre == null || c.source.id == filtre }
-    val contacts = remember(base, r) {
-        base.filter { !it.estGroupe }.groupBy { normaliser(it.nom) }
+    // Notes à moi : votre discussion avec vous-même sur chaque messagerie (Signal, WhatsApp…), en tête
+    val notes = remember(base, r, e.notesAMoi) {
+        val mots = listOf("notes a moi", "moi-meme", "moi meme", "soi-meme", "soi meme", "note to self", "self")
+        if (r.isNotEmpty() && mots.none { it.contains(r) || r.contains(it) }) emptyList()
+        else base.filter { it.cle in e.notesAMoi }.sortedByDescending { it.derniere }
+    }
+    val contacts = remember(base, r, e.notesAMoi) {
+        base.filter { !it.estGroupe && it.cle !in e.notesAMoi }.groupBy { normaliser(it.nom) }
             .filterKeys { r.isEmpty() || it.contains(r) }
             .map { (_, l) -> Contact(l.maxBy { it.derniere }.nom.replace(" (WA)", ""), l.sortedByDescending { it.derniere }) }
             .sortedByDescending { it.derniere }.take(120)
@@ -260,6 +267,13 @@ fun EcranNouveau(e: Etat, retour: () -> Unit, ouvrir: (String) -> Unit) {
                         Text(if (enCours) "La passerelle ouvre la discussion…" else resultat.orEmpty(), fontSize = 13.sp)
                     }
                 }
+                if (notes.isNotEmpty()) item(key = "notes") {
+                    val n = notes.first()
+                    LigneContact(NOM_NOTES_A_MOI, n, notes.map { it.source }.distinct(),
+                        detail = "Vous écrire à vous-même · " + notes.joinToString(", ") { it.source.libelle }) {
+                        if (notes.size == 1) ouvrir(n.cle) else choix = Contact(NOM_NOTES_A_MOI, notes)
+                    }
+                }
                 if (contacts.isNotEmpty()) item(key = "t-contacts") { Titre("Contacts") }
                 items(contacts, key = { "c-" + it.nom + it.convs.first().cle }) { k ->
                     LigneContact(k.nom, k.convs.first(), k.convs.map { it.source }.distinct()) {
@@ -287,7 +301,7 @@ fun EcranNouveau(e: Etat, retour: () -> Unit, ouvrir: (String) -> Unit) {
                 items(fiches, key = { "f-" + it.first }) { (nom, numeros) ->
                     LigneCarnet(nom, numeros) { num -> q = num; nomCarnet = nom }
                 }
-                if (contacts.isEmpty() && groupes.isEmpty() && fiches.isEmpty() && personnes.isEmpty() && tel == null) item(key = "vide") {
+                if (notes.isEmpty() && contacts.isEmpty() && groupes.isEmpty() && fiches.isEmpty() && personnes.isEmpty() && tel == null) item(key = "vide") {
                     Text("Aucun contact ne correspond. Tapez un numéro pour écrire par WhatsApp ou SMS.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
                 }
@@ -297,7 +311,7 @@ fun EcranNouveau(e: Etat, retour: () -> Unit, ouvrir: (String) -> Unit) {
 
     choix?.let { k ->
         ModalBottomSheet(onDismissRequest = { choix = null }, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
-            Text("Écrire à ${k.nom} par…", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+            Text(if (k.nom == NOM_NOTES_A_MOI) "Vous écrire à vous-même sur…" else "Écrire à ${k.nom} par…", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
             k.convs.forEach { c ->
                 Row(Modifier.fillMaxWidth().clickable { choix = null; ouvrir(c.cle) }.padding(horizontal = 20.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically) {
@@ -409,7 +423,7 @@ private fun LigneCarnet(nom: String, numeros: List<String>, clic: (String) -> Un
 }
 
 @Composable
-private fun LigneContact(nom: String, c: Conversation, sources: List<Source>, clic: () -> Unit) {
+private fun LigneContact(nom: String, c: Conversation, sources: List<Source>, detail: String? = null, clic: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().background(cs.surfaceContainerLow, RoundedCornerShape(16.dp))
@@ -420,7 +434,7 @@ private fun LigneContact(nom: String, c: Conversation, sources: List<Source>, cl
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(nom, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(dateCourte(c.derniere), fontSize = 12.sp, color = cs.onSurfaceVariant)
+            Text(detail ?: dateCourte(c.derniere), fontSize = 12.sp, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { sources.forEach { LogoSource(it, 20.dp) } }
     }
