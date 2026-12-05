@@ -104,6 +104,11 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "archive.db", null, 
         } finally { db.endTransaction() }
     }
 
+    /** Renomme une conversation de l'archive (nom local seulement, rien n'est envoyé). */
+    fun renommerConversation(cle: String, nom: String) {
+        writableDatabase.update("conversations", ContentValues().apply { put("nom", nom) }, "cle = ?", arrayOf(cle))
+    }
+
     @Synchronized
     fun enregistrerMessages(messages: List<Message>) {
         if (messages.isEmpty()) return

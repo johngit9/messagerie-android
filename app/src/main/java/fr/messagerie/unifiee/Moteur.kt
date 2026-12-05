@@ -42,6 +42,8 @@ data class Etat(
     val sources: Map<Source, EtatSource> = Source.entries.associateWith { EtatSource.Inactif },
     val statistiques: Map<Source, Pair<Int, Int>> = emptyMap(),
     val rcs: Set<String> = emptySet(),
+    /** Vos discussions avec vous-même (une par messagerie : Signal « Note à soi », WhatsApp…). */
+    val notesAMoi: Set<String> = emptySet(),
     /** Conversation → date jusqu'à laquelle le contact a lu vos messages (si la messagerie le transmet). */
     val lusParContacts: Map<String, Long> = emptyMap(),
     /** Date du dernier « distribué » (reçu sur le téléphone du contact) par conversation, si la passerelle le transmet. */
@@ -160,7 +162,8 @@ object Moteur {
         Spam.init(app)
         chargerOrganisation()
         _etat.update { it.copy(jours = cfg.jours, debutLecture = cfg.debutLecture, vacances = cfg.vacances,
-            rcs = archive.curseur("sms.rcs")?.split("\n")?.filter { s -> s.isNotEmpty() }?.toSet() ?: emptySet()) }
+            rcs = archive.curseur("sms.rcs")?.split("\n")?.filter { s -> s.isNotEmpty() }?.toSet() ?: emptySet(),
+            notesAMoi = lireNotesAMoi()) }
         if (Build.VERSION.SDK_INT >= 26) {
             app.getSystemService(NotificationManager::class.java).createNotificationChannel(
                 NotificationChannel(CANAL, "Réponse attendue", NotificationManager.IMPORTANCE_DEFAULT).apply { setShowBadge(false) })
@@ -395,6 +398,10 @@ object Moteur {
             }
             runCatching { s.completerHistorique() }
             runCatching { s.reparerPiecesJointes() }
+            s.notesAMoi?.let { n ->
+                archive.definirCurseur("soi.${pont.curseur}", n.sorted().joinToString("\n"))
+                _etat.update { it.copy(notesAMoi = lireNotesAMoi()) }
+            }
             if (avecRcs) s.rcs?.let { r ->
                 archive.definirCurseur("sms.rcs", r.sorted().joinToString("\n"))
                 _etat.update { it.copy(rcs = r) }
@@ -941,6 +948,12 @@ object Moteur {
     }
 
     // MARK: Nouvelle discussion par la passerelle (commande « start-chat » envoyée au robot, sur votre appui)
+
+    /** Discussions avec vous-même repérées par chaque passerelle (gardées dans l'archive). */
+    private fun lireNotesAMoi(): Set<String> =
+        listOf(Pont.SIGNAL, Pont.WHATSAPP, Pont.TELEGRAM, Pont.SMS, Pont.LINKEDIN).flatMap { p ->
+            archive.curseur("soi.${p.curseur}")?.split("\n")?.filter { it.isNotEmpty() } ?: emptyList()
+        }.toSet()
 
     /** Messageries où l'on peut démarrer une discussion avec un numéro (ou un @nom Telegram). */
     val sourcesNouvelleDiscussion = listOf(Source.WHATSAPP, Source.SIGNAL, Source.SMS, Source.TELEGRAM)
