@@ -106,6 +106,9 @@ class Config(context: Context) {
     /** Couleur choisie pour une messagerie (0 = couleur d'origine). */
     fun couleur(s: Source): Long = p.getLong("couleur.${s.id}", 0L)
     fun definirCouleur(s: Source, v: Long) = p.edit().putLong("couleur.${s.id}", v).apply()
+    /** Conversation affichée comme dans l'appli d'origine (bulles, fond, accusés, gestes) ; activé par défaut. */
+    fun styleOrigine(s: Source): Boolean = p.getBoolean("styleOrigine.${s.id}", true)
+    fun definirStyleOrigine(s: Source, v: Boolean) = p.edit().putBoolean("styleOrigine.${s.id}", v).apply()
     fun couleurEffective(s: Source): Long = couleur(s).takeIf { it != 0L } ?: s.couleur
     /** Heures de silence des notifications (-1 = désactivé), de debut à fin, en heures pleines. */
     var silenceDebut: Int get() = p.getInt("silenceDebut", -1); set(v) = p.edit().putInt("silenceDebut", v).apply()

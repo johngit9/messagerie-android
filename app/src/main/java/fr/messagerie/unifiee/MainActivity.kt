@@ -203,9 +203,12 @@ object Affichage {
     var bandeau by androidx.compose.runtime.mutableLongStateOf(0L)
     /** Couleurs choisies par messagerie (absentes = couleur d'origine). */
     val couleurs = androidx.compose.runtime.mutableStateMapOf<Source, Long>()
+    /** Style de l'appli d'origine dans les conversations, par messagerie. */
+    val styleOrigine = androidx.compose.runtime.mutableStateMapOf<Source, Boolean>()
     fun charger(c: Config) {
         zoom = c.zoom; texte = c.tailleTexte; police = c.police; dynamique = c.couleursDynamiques; theme = c.theme; accent = c.accent; design = c.design; haut = c.haut; barreBas = c.barreBas; bandeau = c.couleurBandeau
         couleurs.clear(); Source.entries.forEach { s -> c.couleur(s).takeIf { it != 0L }?.let { couleurs[s] = it } }
+        Source.entries.forEach { s -> styleOrigine[s] = c.styleOrigine(s) }
     }
 }
 
