@@ -13,6 +13,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Android 12+ : l'appli peut installer sa propre mise à jour sans confirmation -->
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
     <queries>
         <!-- Reconnaissance vocale du téléphone (transcription des vocaux) -->
@@ -158,6 +160,13 @@
                 android:resource="@xml/fichiers" />
         </provider>
         <receiver android:name=".ActionsNotification" android:exported="false" />
+        <!-- Mise à jour automatique : réponse de l'installeur, puis relance après remplacement -->
+        <receiver android:name=".MajAuto$Resultat" android:exported="false" />
+        <receiver android:name=".MajAuto$Remplacee" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <receiver android:name=".WidgetNonLus" android:exported="false" android:label="Messages non lus">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />

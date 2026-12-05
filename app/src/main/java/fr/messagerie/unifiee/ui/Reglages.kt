@@ -1421,6 +1421,16 @@ private fun PageMiseAJour() {
 
     message?.let { Text(it, fontSize = 13.sp) }
     HorizontalDivider()
+    var majAuto by remember { mutableStateOf(cfg.majAuto) }
+    Interrupteur("Mettre à jour automatiquement", majAuto,
+        "Vérifie toutes les 6 h, télécharge et installe la nouvelle version quand l'appli n'est pas à l'écran. " +
+            "Si le téléphone demande une confirmation, une notification « Mise à jour prête » s'affiche.") {
+        majAuto = it; cfg.majAuto = it; fr.messagerie.unifiee.MajAuto.programmer(ctx)
+    }
+    if (majAuto && !MiseAJour.peutInstaller(ctx)) TextButton(onClick = { MiseAJour.demanderAutorisation(ctx) }) {
+        Text("Autoriser « Messagerie » à installer ses mises à jour")
+    }
+    cfg.majAutoJournal.takeIf { it.isNotEmpty() }?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     Interrupteur("Vérifier à l'ouverture des Réglages", auto, "Consulte seulement la page publique des versions sur GitHub.") { auto = it; cfg.verifierMaj = it }
 }
 
