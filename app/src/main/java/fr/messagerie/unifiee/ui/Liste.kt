@@ -35,6 +35,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.DoneAll
@@ -173,6 +174,8 @@ fun EcranListe(e: Etat, vm: ListeVM, ouvrir: (String) -> Unit, ouvrirReglages: (
                 if (reconnexion) DialogueReconnexionWhatsApp { fr.messagerie.unifiee.Surveillance.reconnexionDemandee.value = false }
                 val vacances by Moteur.vacances.collectAsState()
                 if (choisies.isEmpty() && vacances) BandeauVacances()
+                val partage by fr.messagerie.unifiee.Raccourcis.partageEnAttente.collectAsState()
+                partage?.takeIf { it.cle == null }?.let { p -> BandeauPartage(p) }
 
                 if (visibles.isEmpty() && ailleurs.isEmpty()) {
                     val q = recherche.trim()
@@ -709,6 +712,30 @@ private fun BandeauVacances() {
                 fontSize = 12.sp, color = Color(0xFF7A3A08), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         TextButton(onClick = { Moteur.definirVacances(false) }) { Text("Désactiver", color = Color(0xFFA04A0B), fontWeight = FontWeight.SemiBold) }
+    }
+}
+
+/** Partage reçu d'une autre appli : touchez la conversation qui doit le recevoir (rien ne part avant « Envoyer »). */
+@Composable
+private fun BandeauPartage(p: fr.messagerie.unifiee.Raccourcis.Partage) {
+    val cs = MaterialTheme.colorScheme
+    val annuler = { fr.messagerie.unifiee.Raccourcis.partageEnAttente.value = null }
+    androidx.activity.compose.BackHandler(onBack = annuler)
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+            .background(cs.primaryContainer, RoundedCornerShape(16.dp))
+            .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(32.dp).background(cs.primary, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+            Icon(Icons.Outlined.Share, null, tint = cs.onPrimary, modifier = Modifier.size(18.dp))
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Partager : touchez une conversation", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = cs.onPrimaryContainer)
+            Text(p.nomFichier ?: p.texte.orEmpty(), fontSize = 12.sp, color = cs.onPrimaryContainer, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        TextButton(onClick = annuler) { Text("Annuler", fontWeight = FontWeight.SemiBold) }
     }
 }
 

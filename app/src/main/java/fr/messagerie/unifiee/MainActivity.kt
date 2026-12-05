@@ -58,6 +58,7 @@ open class MainActivity : ComponentActivity() {
         cleDemandee.value = intent?.getStringExtra("cle")
         lireMessage(intent)
         lireRaccourci(intent)
+        lirePartage(intent)
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
@@ -78,6 +79,30 @@ open class MainActivity : ComponentActivity() {
         intent.getStringExtra("cle")?.let { cleDemandee.value = it }
         lireMessage(intent)
         lireRaccourci(intent)
+        lirePartage(intent)
+    }
+
+    /**
+     * Menu Partager d'une autre appli : le texte ou le fichier attend le choix de la conversation
+     * (déjà fait si l'on a touché une conversation en tête du menu). Rien n'est envoyé ici.
+     */
+    private fun lirePartage(i: Intent?) {
+        if (i?.action != Intent.ACTION_SEND) return
+        i.action = Intent.ACTION_MAIN   // pas de nouveau partage si l'activité est recréée
+        val fichier = androidx.core.content.IntentCompat.getParcelableExtra(i, Intent.EXTRA_STREAM, Uri::class.java)
+        val texte = (i.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() ?: i.getStringExtra(Intent.EXTRA_SUBJECT))
+            ?.trim()?.takeIf { it.isNotEmpty() }
+        if (fichier == null && texte == null) return
+        val nom = fichier?.let { u ->
+            runCatching {
+                contentResolver.query(u, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) c.getString(0) else null
+                }
+            }.getOrNull() ?: u.lastPathSegment
+        }
+        val cle = i.getStringExtra(androidx.core.content.pm.ShortcutManagerCompat.EXTRA_SHORTCUT_ID)
+            ?.takeIf { it.startsWith("conv:") }?.removePrefix("conv:")
+        Raccourcis.partageEnAttente.value = Raccourcis.Partage(texte, fichier, nom, cle)
     }
 
     /** Message notifié : extra retiré pour ne pas y revenir si l'activité est recréée. */
@@ -209,6 +234,18 @@ private fun Racine(cleDemandee: androidx.compose.runtime.MutableState<String?>) 
         else Raccourcis.filtreDemande.value = Raccourcis.FiltreDemande(d.source ?: convs.map { it.source }.distinct().singleOrNull(), nonLus = true)
     }
 
+    // Partage reçu : la conversation choisie en tête du menu Partager, sinon la liste pour la choisir
+    val partage by Raccourcis.partageEnAttente.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(partage) {
+        val p = partage ?: return@LaunchedEffect
+        if (!Moteur.cfg.configure) { Raccourcis.partageEnAttente.value = null; return@LaunchedEffect }
+        if (p.cle != null) {
+            if (nav.currentBackStackEntry?.arguments?.getString("cle") != p.cle)
+                nav.navigate("conversation/" + Uri.encode(p.cle)) { popUpTo("liste") }
+        } else if (nav.currentDestination?.route != "liste")
+            nav.navigate("liste") { popUpTo("liste") { inclusive = false }; launchSingleTop = true }
+    }
+
     // Ouverture depuis une notification
     val demande = cleDemandee.value
     androidx.compose.runtime.LaunchedEffect(demande) {
@@ -242,7 +279,7 @@ private fun Racine(cleDemandee: androidx.compose.runtime.MutableState<String?>) 
                 }
             }
             EcranListe(etat, vm,
-                ouvrir = { nav.navigate("conversation/" + Uri.encode(it)) { launchSingleTop = true } },
+                ouvrir = { Raccourcis.cibler(it); nav.navigate("conversation/" + Uri.encode(it)) { launchSingleTop = true } },
                 ouvrirReglages = { nav.navigate("reglages") { launchSingleTop = true } },
                 nouveau = { nav.navigate("nouveau") { launchSingleTop = true } },
                 rechercher = { q -> nav.navigate("recherche?q=" + Uri.encode(q)) { launchSingleTop = true } })
@@ -253,6 +290,7 @@ private fun Racine(cleDemandee: androidx.compose.runtime.MutableState<String?>) 
         }
         composable("nouveau") {
             EcranNouveau(etat, retour = { nav.popBackStack() }, ouvrir = { cle ->
+                Raccourcis.cibler(cle)
                 nav.navigate("conversation/" + Uri.encode(cle)) { popUpTo("nouveau") { inclusive = true } }
             })
         }
