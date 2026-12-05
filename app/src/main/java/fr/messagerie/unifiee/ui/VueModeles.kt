@@ -106,7 +106,8 @@ class ListeVM : ViewModel() {
 
     val visibles: StateFlow<List<Conversation>> =
         combine(Moteur.etat, filtres, recherche, trouvees) { e, f, q, t ->
-            var l = e.conversations.asSequence()
+            // Statuts WhatsApp : pas des messages, montrés à part en haut de la liste (voir [statuts])
+            var l = e.conversations.asSequence().filter { !it.estStatuts }
             if (f.source != null) l = l.filter { it.source == f.source }
             l = when (f.genre) { Genre.Tous -> l; Genre.Discussions -> l.filter { !it.estGroupe }; Genre.Groupes -> l.filter { it.estGroupe } }
             l = when (f.espace) { Espace.Tout -> l; Espace.Perso -> l.filter { !e.estPro(it) }; Espace.Pro -> l.filter { e.estPro(it) } }
@@ -133,13 +134,21 @@ class ListeVM : ViewModel() {
             else triees.sortedBy { c -> if (rangNom(c.nom, rn) == null) 2 else if (c.estGroupe) 1 else 0 }
         }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    /** Statuts WhatsApp (salon de la passerelle) : bandeau à part, seulement dans « Toutes » sans recherche ni filtre contraire. */
+    val statuts: StateFlow<Conversation?> =
+        combine(Moteur.etat, filtres, recherche) { e, f, q ->
+            if (q.isNotBlank() || f.vue != Vue.Toutes || (f.source != null && f.source != Source.WHATSAPP) || f.genre == Genre.Groupes) return@combine null
+            e.conversations.firstOrNull { it.estStatuts && it.messages.isNotEmpty() && !e.estArchivee(it) &&
+                (f.espace == Espace.Tout || e.estPro(it) == (f.espace == Espace.Pro)) }
+        }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
     /** Si la vue filtrée ne trouve rien : résultats dans toute la messagerie (autres messageries, espaces, archives). */
     val ailleurs: StateFlow<List<Conversation>> =
         combine(Moteur.etat, recherche, trouvees, visibles) { e, q, t, vis ->
             val r = q.trim()
             if (r.isEmpty() || vis.isNotEmpty()) return@combine emptyList()
             val rn = pourRecherche(r)
-            e.conversations.filter { c -> !e.estSpam(c) && (rangNom(c.nom, rn) != null || c.cle in t || e.synthese(c)?.resume?.contains(r, true) == true) }
+            e.conversations.filter { c -> !c.estStatuts && !e.estSpam(c) && (rangNom(c.nom, rn) != null || c.cle in t || e.synthese(c)?.resume?.contains(r, true) == true) }
                 .sortedByDescending { it.derniere }.take(50)
         }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 }
