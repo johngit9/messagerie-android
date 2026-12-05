@@ -63,9 +63,9 @@ object Bulles {
     fun recents(): List<ShortcutInfoCompat> = synchronized(derniers) { derniers.values.toList() }
 
     /** Photo du contact déjà en cache (pas de téléchargement ici), sinon initiale sur la couleur de la messagerie. */
-    fun image(ctx: Context, c: Conversation): Bitmap {
+    fun image(ctx: Context, c: Conversation, telecharger: Boolean = true): Bitmap {
         // Photo : cache, sinon téléchargée maintenant (hors fil principal), sinon celle du carnet d'adresses du téléphone
-        val enLigne = android.os.Looper.myLooper() != android.os.Looper.getMainLooper()
+        val enLigne = telecharger && android.os.Looper.myLooper() != android.os.Looper.getMainLooper()
         val fichier = if (!Moteur.cfg.notifPhoto) null else Moteur.photoEnCache(c.cle)
             ?: if (enLigne) runCatching { kotlinx.coroutines.runBlocking { Moteur.photoContact(c.cle) } }.getOrNull() else null
         val photo = if (!Moteur.cfg.notifPhoto) null
@@ -99,6 +99,7 @@ object Bulles {
             .setLongLived(true)
             .setLocusId(LocusIdCompat(id))
             .setPerson(contact)
+            .setCategories(setOf(Raccourcis.CATEGORIE_PARTAGE))   // reste proposée dans le menu Partager
             .build()
         if (runCatching { ShortcutManagerCompat.pushDynamicShortcut(ctx, raccourci) }.isFailure) return false
         synchronized(derniers) { derniers.remove(id); derniers[id] = raccourci; while (derniers.size > 3) derniers.remove(derniers.keys.first()) }
