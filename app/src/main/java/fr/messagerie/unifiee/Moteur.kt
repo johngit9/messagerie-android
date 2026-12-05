@@ -79,11 +79,15 @@ data class Etat(
     fun luJusqua(c: Conversation): Long =
         maxOf(etat(c).lue, debutLecture, c.messages.lastOrNull { it.deMoi }?.date ?: 0)
 
-    fun nombreNonLus(c: Conversation): Int { val d = luJusqua(c); return c.messages.count { !it.deMoi && it.date > d } }
-    fun estForcee(c: Conversation) = etat(c).forcee == c.derniere
+    /** Les statuts WhatsApp ne sont pas des messages : jamais non lus (ni chiffre, ni gras, ni « Non lues »). */
+    fun nombreNonLus(c: Conversation): Int { if (c.estStatuts) return 0; val d = luJusqua(c); return c.messages.count { !it.deMoi && it.date > d } }
+    fun estForcee(c: Conversation) = !c.estStatuts && etat(c).forcee == c.derniere
     fun estNonLue(c: Conversation) = estForcee(c) || nombreNonLus(c) > 0
-    /** Non-lus (messages) d'une messagerie, en option seulement Pro (true) ou Perso (false) ; archivées exclues. */
-    private fun compte(c: Conversation, pro: Boolean?) = if (vacances && pro != true && estPro(c)) false else true
+    /**
+     * Non-lus (messages) d'une messagerie, en option seulement Pro (true) ou Perso (false) ; archivées exclues.
+     * Les statuts WhatsApp ne comptent jamais : ni chiffre sur l'icône, ni notification « non lus », ni widget.
+     */
+    private fun compte(c: Conversation, pro: Boolean?) = if (c.estStatuts) false else if (vacances && pro != true && estPro(c)) false else true
     fun nombreMessagesNonLus(s: Source?, pro: Boolean? = null) =
         conversations.filter { (s == null || it.source == s) && (pro == null || estPro(it) == pro) && compte(it, pro) && !estArchivee(it) && !estSpam(it) }
             .sumOf { maxOf(nombreNonLus(it), if (estForcee(it)) 1 else 0) }
@@ -579,7 +583,8 @@ object Moteur {
      */
     private fun luDansGoogleMessages(c: Conversation) {
         val permis = when (c.source) { Source.WHATSAPP -> true; Source.SMS -> cfg.lusSmsGoogle; else -> false }
-        if (!permis || !cfg.matrixConfigure) return
+        // Statuts : aucun accusé (un statut « vu » peut se voir chez la personne qui l'a publié)
+        if (!permis || !cfg.matrixConfigure || c.estStatuts) return
         val salon = salonDe(c) ?: return
         val eid = c.messages.lastOrNull { it.cle.substringAfter(':').startsWith("$") }?.cle?.substringAfter(':') ?: return
         portee.launch(Dispatchers.IO) { runCatching { Matrix(cfg).marquerLuPasserelle(salon, eid) } }

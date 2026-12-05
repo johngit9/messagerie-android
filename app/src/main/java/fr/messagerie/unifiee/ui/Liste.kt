@@ -39,6 +39,9 @@ import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.DoneAll
+import androidx.compose.material.icons.outlined.DonutLarge
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Inbox
@@ -120,6 +123,7 @@ fun EcranListe(e: Etat, vm: ListeVM, ouvrir: (String) -> Unit, ouvrirReglages: (
         if (defilement.firstVisibleItemIndex <= 2) defilement.scrollToItem(0)
     }
     val ailleurs by vm.ailleurs.collectAsState()
+    val statuts by vm.statuts.collectAsState()
     val suggestions by vm.suggestions.collectAsState()
     var actionsPour by remember { mutableStateOf<Conversation?>(null) }
     // Sélection de plusieurs conversations (appui long) pour des actions groupées
@@ -206,6 +210,10 @@ fun EcranListe(e: Etat, vm: ListeVM, ouvrir: (String) -> Unit, ouvrirReglages: (
                                 actions = { actionsPour = c }, choisie = false)
                         }
                     }
+                    // Statuts WhatsApp : pas des messages, un bandeau à part (jamais non lu, jamais notifié)
+                    statuts?.let { st -> if (visibles.isNotEmpty() && choisies.isEmpty()) item(key = "#statuts") {
+                        BandeauStatuts(st) { vm.derniereOuverte = st.cle; ouvrir(st.cle) }
+                    } }
                     items(visibles, key = { it.cle }) { c ->
                         if (fr.messagerie.unifiee.Affichage.design == 1 && fr.messagerie.unifiee.Affichage.haut == 2 && c.cle != visibles.firstOrNull()?.cle)
                             HorizontalDivider(Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
@@ -1179,5 +1187,34 @@ private fun SuggestionsContacts(suggestions: List<Suggestion>, ouvrir: (Conversa
                 }
             }
         }
+    }
+}
+
+/** Bandeau des statuts WhatsApp : qui en a publié dans les dernières 24 h, sans chiffre de non-lus. */
+@Composable
+private fun BandeauStatuts(c: Conversation, ouvrir: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val depuis = System.currentTimeMillis() - 86_400_000L
+    val auteurs = c.messages.filter { !it.deMoi && it.date > depuis }.sortedByDescending { it.date }.map { it.auteur }.filter { it.isNotBlank() }.distinct()
+    val texte = when {
+        auteurs.isEmpty() -> "Aucun nouveau statut depuis 24 h"
+        auteurs.size <= 3 -> auteurs.joinToString(", ")
+        else -> auteurs.take(2).joinToString(", ") + " et ${auteurs.size - 2} autres"
+    }
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClick = ouvrir)
+            .border(1.dp, cs.outlineVariant, RoundedCornerShape(16.dp))
+            .heightIn(min = 52.dp).padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(36.dp).border(2.dp, Source.WHATSAPP.teinte(), androidx.compose.foundation.shape.CircleShape), contentAlignment = Alignment.Center) {
+            Icon(Icons.Outlined.DonutLarge, null, Modifier.size(20.dp), tint = Source.WHATSAPP.teinte())
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Statuts WhatsApp", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text(texte, fontSize = 13.sp, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = cs.onSurfaceVariant)
     }
 }
