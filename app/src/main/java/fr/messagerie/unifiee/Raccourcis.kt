@@ -24,6 +24,22 @@ object Raccourcis {
     /** Appui sur une notification de message : la conversation s'ouvre sur ce message (conversation, message). */
     val messageDemande = MutableStateFlow<Pair<String, String>?>(null)
 
+    /** Partage reçu d'une autre appli (menu Partager), en attente du choix de la conversation. */
+    val partageEnAttente = MutableStateFlow<Partage?>(null)
+
+    /**
+     * Texte ou fichier partagé : rien ne part tout seul, la conversation choisie le reçoit dans son champ
+     * de saisie ou son aperçu de pièce jointe, et l'envoi attend l'appui sur « Envoyer ».
+     * cle = conversation déjà choisie (raccourci de partage direct, ou appui dans la liste).
+     */
+    data class Partage(val texte: String?, val fichier: android.net.Uri?, val nomFichier: String?, val cle: String?)
+
+    /** Catégorie des raccourcis de conversation proposés en tête du menu Partager (voir res/xml/raccourcis.xml). */
+    const val CATEGORIE_PARTAGE = "fr.messagerie.unifiee.PARTAGE"
+
+    /** Conversation choisie pour le partage en attente. */
+    fun cibler(cle: String) { partageEnAttente.value?.takeIf { it.cle == null }?.let { partageEnAttente.value = it.copy(cle = cle) } }
+
     /** Messagerie (null = toutes) et vue « Non lues » ou « Toutes » à afficher dans la liste. */
     data class FiltreDemande(val source: Source?, val nonLus: Boolean)
     /** Non-lus d'une messagerie (null = toutes) ; l'horodatage distingue deux appuis de suite. */
@@ -38,11 +54,48 @@ object Raccourcis {
             .putExtra("nonlus", source?.name ?: "")
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
     private var dernier: String? = null
+    private var derniersPartage: String? = null
 
     /** Republie tout (raccourcis de messagerie et de conversation) : Android les retire quand l'entrée d'icône change. */
-    fun republier(ctx: Context) { dernier = null; runCatching { mettreAJour(ctx, Moteur.etat.value) } }
+    fun republier(ctx: Context) { dernier = null; derniersPartage = null; runCatching { mettreAJour(ctx, Moteur.etat.value) } }
+
+    /**
+     * Partage direct : les conversations où vous avez écrit le plus récemment deviennent des raccourcis
+     * « conversation » ; Android les montre sur la première ligne du menu Partager, avant les applis.
+     * Rien n'est envoyé sur le réseau.
+     */
+    private fun publierPartage(ctx: Context, e: Etat) {
+        val convs = e.conversations.filter { it.source != Source.TEAMS && !it.estStatuts }
+            .sortedWith(compareByDescending<Conversation> { c -> c.messages.lastOrNull { it.deMoi }?.date ?: 0L }.thenByDescending { it.derniere })
+            .take(NB_PARTAGE)
+        val signature = convs.joinToString { it.cle + "|" + it.nom }
+        if (signature == derniersPartage) return
+        derniersPartage = signature
+        val gardes = convs.map { Bulles.idRaccourci(it) }.toSet() + Bulles.recents().map { it.id }
+        val anciens = ShortcutManagerCompat.getDynamicShortcuts(ctx).map { it.id }.filter { it.startsWith("conv:") && it !in gardes }
+        if (anciens.isNotEmpty()) ShortcutManagerCompat.removeDynamicShortcuts(ctx, anciens)
+        convs.forEachIndexed { rang, c ->
+            val id = Bulles.idRaccourci(c)
+            val personne = androidx.core.app.Person.Builder().setName(c.nom.ifEmpty { "Conversation" }).setKey(c.cle).build()
+            val r = ShortcutInfoCompat.Builder(ctx, id)
+                .setShortLabel(c.nom.take(24).ifEmpty { "Conversation" })
+                .setLongLabel(c.nom.ifEmpty { "Conversation" })
+                .setIcon(IconCompat.createWithAdaptiveBitmap(Bulles.image(ctx, c, telecharger = false)))
+                .setIntent(Intent(ctx, MainActivity::class.java).setAction(Intent.ACTION_VIEW).putExtra("cle", c.cle)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                .setLongLived(true)
+                .setLocusId(androidx.core.content.LocusIdCompat(id))
+                .setPerson(personne)
+                .setCategories(setOf(CATEGORIE_PARTAGE))
+                .setRank(10 + rang)   // après les messageries dans l'appui long sur l'icône
+                .build()
+            ShortcutManagerCompat.pushDynamicShortcut(ctx, r)
+        }
+    }
+    private const val NB_PARTAGE = 4
 
     fun mettreAJour(ctx: Context, e: Etat) {
+        runCatching { publierPartage(ctx, e) }
         val presentes = Source.entries.filter { s -> e.conversations.any { it.source == s } }
         val comptes = presentes.associateWith { e.nombreMessagesNonLus(it) }
         val signature = comptes.entries.joinToString { "${it.key.id}=${it.value}" }

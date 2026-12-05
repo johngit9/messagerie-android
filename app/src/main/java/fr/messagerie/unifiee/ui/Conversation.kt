@@ -377,6 +377,16 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
             else pieceJointe = PieceJointe(octets, mime, nom)
         }.onFailure { afficher("Impossible de joindre le fichier : ${it.message}") }
     }
+    // Partage reçu d'une autre appli pour cette conversation : texte dans le champ, fichier dans l'aperçu.
+    // Rien ne part avant l'appui sur « Envoyer ».
+    val partage by fr.messagerie.unifiee.Raccourcis.partageEnAttente.collectAsState()
+    LaunchedEffect(partage, c.cle) {
+        val p = partage?.takeIf { it.cle == c.cle } ?: return@LaunchedEffect
+        fr.messagerie.unifiee.Raccourcis.partageEnAttente.value = null
+        if (c.source == Source.TEAMS || c.estStatuts) { afficher("Cette conversation ne peut pas recevoir de partage"); return@LaunchedEffect }
+        p.texte?.let { t -> if (!brouillon.contains(t)) brouillon = if (brouillon.isBlank()) t else brouillon.trimEnd() + "\n" + t }
+        p.fichier?.let { chargerFichier(it) }
+    }
     fun collerImage() {
         runCatching {
             val clip = pressePapiers.primaryClip ?: error("presse-papiers vide")
