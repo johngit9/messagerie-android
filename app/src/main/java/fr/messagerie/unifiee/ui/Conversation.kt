@@ -492,10 +492,12 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
                         )
                     } else
                     Row(Modifier.clickable { infos = true }, verticalAlignment = Alignment.CenterVertically) {
-                    Avatar(c.nom, c.source, c.estGroupe, taille = 38.dp, cle = c.cle)
-                    Spacer(Modifier.width(12.dp))
+                    Avatar(c.nom, c.source, c.estGroupe, taille = 36.dp, cle = c.cle)
+                    Spacer(Modifier.width(10.dp))
                     Column {
-                        Text(c.nom, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        // Nom ou numéro : rapetisse (jusqu'à 15 sp) pour tenir en entier avant d'être coupé
+                        Text(c.nom, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold,
+                            autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 15.sp, maxFontSize = 20.sp, stepSize = 0.5.sp))
                         if (ecrivent.isNotEmpty()) Text(
                             when {
                                 !c.estGroupe -> "en train d'écrire…"
