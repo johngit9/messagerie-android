@@ -713,6 +713,7 @@ class SyncPont(
             if (i >= 0) lot[i] = remplace else maj.add(remplace)
         }
         archive.enregistrerMessages(maj)
+        if (maj.isNotEmpty()) archive.signalerModification()
         // Réactions iPhone arrivées en texte (« 😂 à "…" ») : collées au message visé, sans bulle
         if (lot.any { Tapback.lire(it.texte) != null }) {
             val (vrais, tapbacks) = Tapback.separer(lot, archive.messages(conv, null, 300))
@@ -735,7 +736,9 @@ class SyncPont(
         val m2 = messageMatrix(ev, membres, moi, origine.cle, origine.conv) ?: return null
         // « Waiting for attachment » remplacé par la photo (SMS) : ce n'est pas une vraie modification
         val vraie = !origine.texte.startsWith("Waiting for attachment")
-        val extra = Extra.avec(Extra.avec(m2.extra, "cite", origine.cite), "modifie", if (vraie) true else null)
+        val base = Extra.avec(m2.extra, "cite", origine.cite)
+        // Vraie modification : l'ancien texte est gardé (versions précédentes) avec l'heure de la modification
+        val extra = if (vraie) Extra.modification(base, m2.texte, origine, modif.ts("origin_server_ts")) else Extra.avec(base, "modifie", null)
         return m2.copy(date = origine.date, deMoi = origine.deMoi, auteur = origine.auteur, extra = extra)
     }
 
@@ -855,7 +858,14 @@ class SyncPont(
                 ts > (mentionsMoi[conv] ?: 0)) mentionsMoi[conv] = ts
         }
         val auteur = if (deMoi) "Vous" else membres[exp]?.replace(" (WA)", "") ?: "Quelqu'un"
-        val extra = Extra.de("cite" to cite, "html" to html, "geo" to geo, "sondage" to sondage, "modifie" to modifie, "fil" to fil)
+        var extra = Extra.de("cite" to cite, "html" to html, "geo" to geo, "sondage" to sondage, "modifie" to modifie, "fil" to fil)
+        if (modifie) {
+            // Texte d'origine (contenu de l'événement lui-même) et heure de la dernière modification jointe par Synapse
+            val origine = brut.optString("body").let { if (cite != null) sansCitation(it) else it }
+            val quand = e.optJSONObject("unsigned")?.optJSONObject("m.relations")?.optJSONObject("m.replace")?.ts("origin_server_ts")
+            val ancien = Message(cle, conv, ts, deMoi, auteur, origine)
+            extra = Extra.modification(extra, texte, ancien.takeIf { brut.optString("msgtype") == "m.text" || brut.optString("msgtype") == "m.notice" || brut.optString("msgtype") == "m.emote" }, quand)
+        }
         return Message(cle, conv, ts, deMoi, auteur, texte, type, media, duree, extra)
     }
 }

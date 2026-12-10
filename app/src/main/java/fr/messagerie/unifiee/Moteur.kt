@@ -906,10 +906,41 @@ object Moteur {
                 val salon = salonPourEnvoi(c) ?: return@withContext "discussion introuvable sur le serveur"
                 Matrix(cfg).modifier(salon, m.cle.substringAfter(':'), t, formater = true)
             }
-            archive.enregistrerMessages(listOf(m.copy(texte = t, extra = Extra.avec(Extra.avec(m.extra, "html", null), "modifie", true))))
+            archive.enregistrerMessages(listOf(m.copy(texte = t, extra = Extra.modification(Extra.avec(m.extra, "html", null), t, m, System.currentTimeMillis()))))
+            archive.signalerModification()
             recharger()
             null
         } catch (e: Exception) { e.message ?: e.toString() }
+    }
+
+    /**
+     * Historique complet d'un message modifié, demandé au serveur (lecture seule, GET) : date → texte,
+     * du texte d'origine à la version actuelle. null si le serveur ne répond pas (on garde alors ce que le téléphone connaît).
+     */
+    suspend fun historiqueModifications(m: Message, c: Conversation): List<Pair<Long, String>>? = withContext(Dispatchers.IO) {
+        val eid = m.cle.substringAfter(':').takeIf { it.startsWith("$") } ?: return@withContext null
+        runCatching {
+            if (c.source == Source.ELEMENT) {
+                if (!cfg.relaisConfigure) return@runCatching null
+                val modifs = Relais(cfg).modifications(eid)
+                if (modifs.isEmpty()) return@runCatching null
+                // Le texte d'origine n'est pas fourni par le relais : celui connu du téléphone, s'il y en a un
+                listOfNotNull(m.versions.firstOrNull()) + modifs
+            } else {
+                if (!cfg.matrixConfigure || c.source == Source.TEAMS) return@runCatching null
+                val salon = salonPourEnvoi(c) ?: return@runCatching null
+                val mx = Matrix(cfg).also { it.connecter() }
+                val texteDe = { o: org.json.JSONObject? -> o?.optString("body")?.let { if (m.cite != null) sansCitation(it) else it } }
+                val ev = mx.get("/_matrix/client/v3/rooms/${Http.enc(salon)}/event/${Http.enc(eid)}", 15_000)
+                val origine = texteDe(ev.optJSONObject("content"))?.takeIf { ev.optString("type") != "m.room.encrypted" }
+                val rep = mx.get("/_matrix/client/v1/rooms/${Http.enc(salon)}/relations/${Http.enc(eid)}/m.replace?limit=50&dir=f", 15_000)
+                val modifs = rep.optJSONArray("chunk")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty()
+                    .mapNotNull { e -> texteDe(e.optJSONObject("content")?.optJSONObject("m.new_content"))?.let { (e.ts("origin_server_ts") ?: 0L) to it } }
+                    .sortedBy { it.first }
+                if (modifs.isEmpty()) return@runCatching null
+                listOfNotNull(origine?.let { m.date to it } ?: m.versions.firstOrNull()) + modifs
+            }
+        }.getOrNull()
     }
 
     // MARK: Sondages — un vote part seulement sur votre appui

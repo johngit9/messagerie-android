@@ -11,6 +11,10 @@ import android.database.sqlite.SQLiteOpenHelper
  * et état local (lu / non lu, à traiter, sourdine, résumés IA). Fichier privé de l'appli.
  */
 class Archive(context: Context) : SQLiteOpenHelper(context, "archive.db", null, 5) {
+    /** Change quand un message déjà archivé a été modifié (m.replace) : la conversation ouverte se relit. */
+    val modifications = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    fun signalerModification() { modifications.value = System.nanoTime() }
+
 
     override fun onConfigure(db: SQLiteDatabase) {
         db.enableWriteAheadLogging()

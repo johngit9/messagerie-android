@@ -40,6 +40,12 @@ data class Message(
     /** Position partagée : « geo:lat,lon ». */
     val geo: String? get() = x?.optString("geo")?.takeIf { it.isNotEmpty() }
     val modifie: Boolean get() = x?.optBoolean("modifie") == true
+    /** Heure de la dernière modification (si connue). */
+    val modifieLe: Long? get() = x?.optLong("modifie_le", 0L)?.takeIf { it > 0 }
+    /** Versions précédentes connues sur ce téléphone, de la plus ancienne à la plus récente : date où ce texte est apparu → texte. */
+    val versions: List<Pair<Long, String>> get() = x?.optJSONArray("versions")?.let { a ->
+        (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { it.optLong("d") to it.optString("t") } }
+    }.orEmpty()
     /** Fil de discussion (Element) ou sujet (Telegram) : clé du premier message du fil. */
     val fil: String? get() = x?.optString("fil")?.takeIf { it.isNotEmpty() }
     /** Sondage : question, réponses (id → texte), choix multiples, format (« msc3381 » ou « stable »). */
@@ -67,6 +73,26 @@ object Extra {
         val o = extra?.let { runCatching { org.json.JSONObject(it) }.getOrNull() } ?: org.json.JSONObject()
         if (valeur == null) o.remove(cle) else o.put(cle, valeur)
         return if (o.length() == 0) null else o.toString()
+    }
+    /**
+     * Note une modification dans l'extra du nouveau message : drapeau « modifie », heure de la modification,
+     * et texte précédent ajouté aux versions (10 au plus), en gardant celles que l'ancien message connaissait déjà.
+     */
+    fun modification(extra: String?, nouveauTexte: String, ancien: Message?, quand: Long?): String? {
+        val o = extra?.let { runCatching { org.json.JSONObject(it) }.getOrNull() } ?: org.json.JSONObject()
+        o.put("modifie", true)
+        val versions = ArrayList(ancien?.versions.orEmpty())
+        if (ancien != null && ancien.texte.isNotBlank() && ancien.texte != nouveauTexte) {
+            versions.add((ancien.modifieLe ?: ancien.date) to ancien.texte)
+            if (quand != null && quand > 0) o.put("modifie_le", quand)
+        } else {
+            // Rien de neuf (modification déjà appliquée) : on garde l'heure déjà connue
+            (ancien?.modifieLe ?: quand?.takeIf { it > 0 })?.let { o.put("modifie_le", it) }
+        }
+        if (versions.isNotEmpty()) o.put("versions", org.json.JSONArray().apply {
+            versions.takeLast(10).forEach { (d, t) -> put(org.json.JSONObject().put("d", d).put("t", t)) }
+        })
+        return o.toString()
     }
 }
 
