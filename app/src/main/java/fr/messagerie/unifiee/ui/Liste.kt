@@ -523,10 +523,11 @@ private fun CarteConversation(e: Etat, c: Conversation, modifier: Modifier, ouvr
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                // Le nom (ou le numéro) prend toute la ligne : la messagerie passe devant l'aperçu,
+                // et le texte rapetisse un peu avant d'être coupé par « … »
                 Text(c.nom, fontSize = 15.sp, fontWeight = if (nonLue || aTraiter) FontWeight.Bold else FontWeight.SemiBold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                Spacer(Modifier.width(6.dp))
-                Text(e.libelleSource(c), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = c.source.teinte(), maxLines = 1)
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                    autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 13.sp, maxFontSize = 15.sp, stepSize = 0.5.sp))
                 if (e.etat(c).sourdine) {
                     Spacer(Modifier.width(4.dp))
                     Icon(Icons.Outlined.NotificationsOff, "Sourdine", Modifier.size(14.dp), tint = cs.onSurfaceVariant)
@@ -535,7 +536,6 @@ private fun CarteConversation(e: Etat, c: Conversation, modifier: Modifier, ouvr
                     Spacer(Modifier.width(4.dp))
                     Icon(Icons.Outlined.PushPin, "Épinglée", Modifier.size(14.dp), tint = cs.primary)
                 }
-                Spacer(Modifier.weight(1f))
                 Spacer(Modifier.width(8.dp))
                 Text(dateCourte(c.derniere), fontSize = 12.sp, fontWeight = FontWeight.Medium,
                     color = if (nb > 0) cs.primary else cs.onSurfaceVariant)
@@ -546,10 +546,16 @@ private fun CarteConversation(e: Etat, c: Conversation, modifier: Modifier, ouvr
             val brouillon = Moteur.brouillons.collectAsState().value[c.cle]
             Row {
                 Text(
-                    if (brouillon != null) androidx.compose.ui.text.buildAnnotatedString {
-                        withStyle(androidx.compose.ui.text.SpanStyle(color = cs.error, fontWeight = FontWeight.SemiBold)) { append("Brouillon : ") }
-                        append(brouillon.replace(Regex("\\s+"), " ").trim())
-                    } else androidx.compose.ui.text.AnnotatedString(apercu),
+                    androidx.compose.ui.text.buildAnnotatedString {
+                        // La messagerie, en couleur, en tête de l'aperçu (elle était à côté du nom)
+                        withStyle(androidx.compose.ui.text.SpanStyle(color = c.source.teinte(), fontWeight = FontWeight.SemiBold, fontSize = 12.sp)) {
+                            append(e.libelleSource(c)); append(" · ")
+                        }
+                        if (brouillon != null) {
+                            withStyle(androidx.compose.ui.text.SpanStyle(color = cs.error, fontWeight = FontWeight.SemiBold)) { append("Brouillon : ") }
+                            append(brouillon.replace(Regex("\\s+"), " ").trim())
+                        } else append(apercu)
+                    },
                     fontSize = 14.sp, lineHeight = 19.sp, maxLines = when (design) { 1 -> 1; 3 -> 3; else -> 2 }, overflow = TextOverflow.Ellipsis,
                     color = if (nonLue) cs.onSurface else cs.onSurfaceVariant)
             }
