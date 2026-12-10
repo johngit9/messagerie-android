@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.mapLatest
@@ -175,6 +176,14 @@ class ConversationVM(private val cle: String) : ViewModel() {
         // Réactions arrivées sans nouveau message (posées depuis l'appli officielle) : relues à chaque actualisation
         viewModelScope.launch {
             Moteur.etat.map { it.derniereActualisation }.distinctUntilChanged().collect { withContext(Dispatchers.IO) { chargerReactions() } }
+        }
+        // Message modifié (même ancien) : nouveau texte affiché sans rouvrir la conversation
+        viewModelScope.launch {
+            Moteur.archive.modifications.drop(1).collect {
+                withContext(Dispatchers.IO) {
+                    if (_historique.value.isNotEmpty()) _historique.value = Moteur.archive.messages(cle, null, maxOf(200, _historique.value.size))
+                }
+            }
         }
         // À l'ouverture : récupère aussi les anciennes réactions du salon (lecture seule)
         viewModelScope.launch {

@@ -14,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.IosShare
 import androidx.compose.material.icons.outlined.Translate
@@ -1300,6 +1301,8 @@ private fun Bulle(
 ) {
     val ctx = LocalContext.current
     var menu by remember { mutableStateOf(false) }
+    // Détails de la modification (toucher l'icône crayon, ou « Voir les modifications » du menu)
+    var voirModifs by remember { mutableStateOf(false) }
     // « Plus » de la barre d'actions du bas (Signal) : ouvre le menu complet du message
     LaunchedEffect(forcerMenu) { if (forcerMenu) { menu = true; menuOuvert() } }
     val moi = m.deMoi
@@ -1407,7 +1410,15 @@ private fun Bulle(
             val accuseDans = moi && c.source != Source.TEAMS && !st.heureSous && st.accuses != Accuses.AUCUN
             if (favori || m.modifie || heureDans || accuseDans) Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically) {
                 if (favori) { Icon(Icons.Outlined.Star, "Favori", tint = couleur.copy(alpha = 0.8f), modifier = Modifier.size(12.dp)); Spacer(Modifier.width(3.dp)) }
-                if (m.modifie) { Text("modifié" + if (heureDans) " · " else "", fontSize = 10.sp, fontStyle = FontStyle.Italic, color = st.heure ?: couleur.copy(alpha = 0.7f)) }
+                // Crayon « modifié » : au toucher, heure de la modification et texte d'origine
+                if (m.modifie) {
+                    Box(Modifier.clip(CircleShape).clickable(onClickLabel = "Voir les modifications") { if (modeSelection) basculer() else voirModifs = true }
+                        .semantics { contentDescription = "Message modifié" + (m.modifieLe?.let { " " + dateModification(it) } ?: "") }
+                        .padding(horizontal = 4.dp, vertical = 2.dp)) {
+                        Icon(Icons.Outlined.Edit, null, tint = st.heure ?: couleur.copy(alpha = 0.7f), modifier = Modifier.size(12.dp))
+                    }
+                    if (heureDans) Spacer(Modifier.width(1.dp))
+                }
                 if (heureDans) Text(heure(m.date), fontSize = 10.sp, color = st.heure ?: couleur.copy(alpha = 0.7f))
                 // Statut de vos messages : ✓ envoyé, ✓✓ gris distribué, ✓✓ en couleur lu (si la messagerie le transmet)
                 if (accuseDans) { Spacer(Modifier.width(3.dp)); Accuse(st, lu, recu, st.heure ?: couleur.copy(alpha = 0.7f)) }
@@ -1500,7 +1511,69 @@ private fun Bulle(
         selectionner = { menu = false; basculer() }, supprimer = { menu = false; supprimer() },
         transferer = { menu = false; transferer() },
         favori = favori, basculerFavori = { menu = false; basculerFavori() },
-        modifier = modifier?.let { f -> { menu = false; f() } }, traduire = { menu = false; traduire() })
+        modifier = modifier?.let { f -> { menu = false; f() } }, traduire = { menu = false; traduire() },
+        voirModifications = if (m.modifie) ({ menu = false; voirModifs = true }) else null)
+    if (voirModifs) DialogueModifications(m, c) { voirModifs = false }
+}
+
+/** « le 10 déc. à 14:32 » (année ajoutée si ce n'est pas l'année en cours). */
+private fun dateModification(ms: Long): String {
+    val cal = java.util.Calendar.getInstance()
+    val annee = cal.get(java.util.Calendar.YEAR)
+    cal.timeInMillis = ms
+    val motif = if (cal.get(java.util.Calendar.YEAR) == annee) "d MMM 'à' HH:mm" else "d MMM yyyy 'à' HH:mm"
+    return "le " + java.text.SimpleDateFormat(motif, java.util.Locale.FRANCE).format(java.util.Date(ms))
+}
+
+/**
+ * Détails d'un message modifié : heure de la modification, texte d'origine et versions intermédiaires.
+ * Affiche d'abord ce que le téléphone connaît, puis l'historique complet demandé au serveur (lecture seule).
+ */
+@Composable
+private fun DialogueModifications(m: Message, c: Conversation, fermer: () -> Unit) {
+    val local = remember(m.cle, m.extra, m.texte) { m.versions + ((m.modifieLe ?: 0L) to m.texte) }
+    var serveur by remember(m.cle) { mutableStateOf<List<Pair<Long, String>>?>(null) }
+    var chargement by remember(m.cle) { mutableStateOf(true) }
+    LaunchedEffect(m.cle) {
+        serveur = Moteur.historiqueModifications(m, c)?.takeIf { it.size >= 2 }
+        chargement = false
+    }
+    val versions = serveur ?: local
+    val derniere = serveur?.lastOrNull()?.first?.takeIf { it > 0 } ?: m.modifieLe
+    val cs = MaterialTheme.colorScheme
+    AlertDialog(
+        onDismissRequest = fermer,
+        icon = { Icon(Icons.Outlined.Edit, null) },
+        title = { Text("Message modifié") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(if (derniere != null) "Modifié " + dateModification(derniere) + "." else "Heure de la modification inconnue.",
+                    fontSize = 14.sp, color = cs.onSurfaceVariant)
+                if (versions.size < 2) Text(if (chargement) "Recherche du texte d'origine…" else "Le texte d'origine n'est pas connu de ce téléphone.",
+                    fontSize = 14.sp, color = cs.onSurfaceVariant)
+                else versions.forEachIndexed { i, (d, t) ->
+                    val titre = when (i) {
+                        0 -> "Texte d'origine"
+                        versions.lastIndex -> "Version actuelle"
+                        else -> "Modification $i"
+                    } + (if (d > 0) " · " + dateModification(d) else "")
+                    Column(Modifier.fillMaxWidth().background(if (i == versions.lastIndex) cs.secondaryContainer else cs.surfaceVariant, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Text(titre, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurfaceVariant)
+                        androidx.compose.foundation.text.selection.SelectionContainer {
+                            Text(t.ifBlank { "(vide)" }, fontSize = 15.sp, color = cs.onSurface)
+                        }
+                    }
+                }
+                if (chargement && versions.size >= 2) Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Vérification sur le serveur…", fontSize = 12.sp, color = cs.onSurfaceVariant)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = fermer) { Text("Fermer") } },
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -1508,7 +1581,7 @@ private fun Bulle(
 private fun FeuilleMessage(m: Message, c: Conversation, monEmoji: String?, fermer: () -> Unit,
                            reagir: (String?) -> Unit, repondre: () -> Unit, copier: () -> Unit, selectionner: () -> Unit, supprimer: () -> Unit,
                            favori: Boolean = false, basculerFavori: () -> Unit = {}, modifier: (() -> Unit)? = null, traduire: () -> Unit = {},
-                           transferer: () -> Unit = {}) {
+                           transferer: () -> Unit = {}, voirModifications: (() -> Unit)? = null) {
     var partie by remember { mutableStateOf(false) }
     var toutes by remember { mutableStateOf(false) }
     // Réaction rapide dont on choisit la couleur
@@ -1558,6 +1631,7 @@ private fun FeuilleMessage(m: Message, c: Conversation, monEmoji: String?, ferme
             ElementAction(Icons.AutoMirrored.Outlined.Reply, "Répondre") { repondre() }
             ElementAction(Icons.AutoMirrored.Outlined.Forward, "Transférer à quelqu'un…") { transferer() }
             if (modifier != null) ElementAction(Icons.Outlined.Edit, "Modifier le message") { modifier() }
+            if (voirModifications != null) ElementAction(Icons.Outlined.History, "Voir les modifications") { voirModifications() }
             TitreGroupeActions("Copier")
             if (m.type != "audio") ElementAction(Icons.Outlined.ContentCopy, "Copier le texte") { copier() }
             if (m.type != "audio" && m.texte.isNotBlank()) ElementAction(Icons.Outlined.TextFields, "Copier une partie du texte…") { partie = true }

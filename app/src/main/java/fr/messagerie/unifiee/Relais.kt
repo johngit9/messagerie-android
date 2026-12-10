@@ -64,6 +64,8 @@ class Relais(private val cfg: Config) {
             val supprimes = ArrayList<String>()
             val reactions = ArrayList<Reaction>()
             val reactionsRetirees = ArrayList<String>()
+            // Modification signalée par le relais (champs facultatifs « modifie » / « modifie_le ») : clé → heure (0 si inconnue)
+            val modifsRelais = HashMap<String, Long>()
             for (l in lignes) {
                 // « ~… » = écho provisoire d'un message envoyé : le vrai message arrive ensuite
                 val eid = l.optString("event_id").takeIf { it.isNotEmpty() && !it.startsWith("~") } ?: continue
@@ -99,13 +101,17 @@ class Relais(private val cfg: Config) {
                 val cite = l.optString("reponse_a").takeIf { it.startsWith("$") }?.let { "Element:$it" }
                 val geo = l.optString("geo").takeIf { it.startsWith("geo:") }
                 val fil = l.optString("fil").takeIf { it.startsWith("$") }?.let { "Element:$it" }
+                val modifLe = l.ts("modifie_le") ?: l.ts("modifie_ts")
+                if (modifLe != null || l.optBoolean("modifie", false) || l.optInt("modifie", 0) == 1) modifsRelais[cle] = modifLe ?: 0L
                 lot.add(Message(cle, conv.cle, l.ts("ts") ?: 0, deMoi,
                     if (deMoi) "Vous" else l.optString("auteur").ifEmpty { "?" },
                     if (cite != null) sansCitation(l.optString("texte")) else l.optString("texte"), type, media, duree,
                     Extra.de("cite" to cite, "geo" to geo, "fil" to fil)))
             }
             archive.enregistrerConversations(convs.values.toList())
+            val modifies = noterModifications(archive, lot, modifsRelais)
             archive.enregistrerMessages(lot)
+            if (modifies) archive.signalerModification()
             archive.supprimerMessages(supprimes)
             archive.enregistrerReactions(reactions)
             reactionsRetirees.forEach { archive.oublierReactionCle(it) }
@@ -115,6 +121,37 @@ class Relais(private val cfg: Config) {
             if (lignes.size < 2000 || total >= MAX_PAR_PASSAGE) break
         }
         return total
+    }
+
+    /**
+     * Messages déjà archivés qui reviennent avec un autre texte : modifiés depuis (m.replace).
+     * L'ancien texte rejoint les versions précédentes ; un message déjà marqué modifié garde son historique.
+     */
+    private fun noterModifications(archive: Archive, lot: MutableList<Message>, modifsRelais: Map<String, Long>): Boolean {
+        val deja = archive.existantes(lot.map { it.cle })
+        var modifies = false
+        for (i in lot.indices) {
+            val n = lot[i]
+            val signale = modifsRelais[n.cle]
+            val a = if (n.cle in deja) archive.messageParCle(n.cle) else null
+            // Texte provisoire (message pas encore déchiffré) remplacé par le vrai : pas une modification
+            val provisoire = a != null && (a.texte.startsWith("**") || a.texte.contains("chiffr", true) || a.texte.contains("decrypt", true))
+            val change = a != null && !provisoire && a.type == "texte" && n.type == "texte" && a.texte.isNotBlank() && a.texte != n.texte
+            if (change || signale != null || a?.modifie == true)
+                lot[i] = n.copy(extra = Extra.modification(n.extra, n.texte, a?.takeIf { !provisoire }, signale?.takeIf { it > 0 }))
+            if (a != null && (change || a.texte != n.texte)) modifies = true
+        }
+        return modifies
+    }
+
+    /** Modifications d'un message Element (lecture seule, GET /details du relais) : heure → texte, de la plus ancienne à la plus récente. */
+    fun modifications(eventId: String): List<Pair<Long, String>> {
+        connecter()
+        val j = get("/details?event=${Http.enc(eventId)}")
+        return j.optJSONArray("modifications")?.objets()?.mapNotNull { o ->
+            val t = o.optString("texte").takeIf { o.has("texte") } ?: return@mapNotNull null
+            (o.ts("ts") ?: 0L) to t
+        }.orEmpty()
     }
 
     /** Position de lecture sur vos autres appareils Element : conversation → date. */
