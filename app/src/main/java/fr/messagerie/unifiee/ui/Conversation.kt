@@ -77,6 +77,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material.icons.automirrored.outlined.Reply
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
@@ -466,6 +467,21 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
 
     // Style de l'appli d'origine (Réglages > Apparence > Style des conversations)
     val st = styleConv(c.source)
+    // Element : pastilles des lecteurs sous le dernier message que chacun a lu
+    val lecteursSalon = Moteur.lecteursElement.collectAsState().value[c.cle].orEmpty()
+    val lecteursParMessage = remember(historique, lecteursSalon, st.lecteurs) {
+        if (!st.lecteurs) emptyMap() else lecteursSalon.mapNotNull { (nom, t) -> historique.lastOrNull { it.date <= t }?.let { it.cle to nom } }
+            .groupBy({ it.first }, { it.second })
+    }
+    // LinkedIn : « Vu » sous votre dernier message lu par le contact
+    val luContact = e.lusParContacts[c.cle] ?: 0L
+    val cleVu = remember(historique, luContact, st.vu) {
+        if (!st.vu || luContact <= 0) null else historique.lastOrNull { it.deMoi && it.date <= luContact }?.cle
+    }
+    // Signal : l'appui long met le message en avant et ouvre la barre d'actions du bas
+    var messageActif by remember(c.cle) { mutableStateOf<Message?>(null) }
+    var menuPour by remember(c.cle) { mutableStateOf<String?>(null) }
+    androidx.activity.compose.BackHandler(enabled = messageActif != null) { messageActif = null }
     Scaffold(
         snackbarHost = { SnackbarHost(snack) },
         topBar = {
@@ -640,6 +656,7 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
                         is Ligne.Msg -> androidx.compose.runtime.CompositionLocalProvider(LocalContactConnu provides contactConnu) { Row(Modifier.fillMaxWidth().background(
                             when {
                                 l.m.cle in selection -> c.source.teinte().copy(alpha = 0.14f)
+                                l.m.cle == messageActif?.cle -> c.source.teinte().copy(alpha = 0.14f)
                                 l.m.cle == courant -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.8f)
                                 else -> Color.Transparent
                             }, RoundedCornerShape(14.dp))
@@ -658,6 +675,8 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
                                 Spacer(Modifier.width(6.dp))
                             }
                             Box(Modifier.weight(1f)) { Bulle(l.m, c, l.auteur, dernier = l.dernier, st = st,
+                            lecteurs = lecteursParMessage[l.m.cle].orEmpty(), vu = l.m.cle == cleVu,
+                            activer = { messageActif = l.m }, forcerMenu = menuPour == l.m.cle, menuOuvert = { menuPour = null },
                             reactions = reactions[l.m.cle].orEmpty(), maReaction = mesReactions[l.m.cle],
                             repondre = { reponseA = l.m },
                             copier = { copier(it, l.m.texteUtile); afficher("Texte copié") },
@@ -688,6 +707,16 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
             }
 
             // --- Sélection : actions avec libellés (pas d'icônes seules à deviner)
+            if (messageActif != null && !modeSelection) messageActif?.let { m ->
+                val ctxAct = LocalContext.current
+                BarreActionsMessage(m, mesReactions[m.cle]?.emoji, c.source.teinte(),
+                    reagir = { emoji -> messageActif = null; vm.reagir(m, c, emoji) { afficher(it) } },
+                    repondre = { messageActif = null; reponseA = m },
+                    transferer = { messageActif = null; selection = setOf(m.cle); modeSelection = true; transfert = true },
+                    copier = { messageActif = null; copier(ctxAct, m.texteUtile); afficher("Texte copié") },
+                    supprimer = { messageActif = null; aSupprimer = setOf(m.cle) },
+                    plus = { messageActif = null; menuPour = m.cle })
+            } else
             if (modeSelection) Surface(tonalElevation = 3.dp) {
                 val ctxSel = LocalContext.current
                 val choisis = historique.filter { it.cle in selection }
@@ -1246,6 +1275,11 @@ private val emojisRapides = listOf("👍", "❤️", "😂", "😮", "😢", "�
 private fun Bulle(
     m: Message, c: Conversation, afficherAuteur: Boolean, dernier: Boolean = true,
     st: StyleConv = StyleConv(),
+    lecteurs: List<String> = emptyList(),
+    vu: Boolean = false,
+    activer: () -> Unit = {},
+    forcerMenu: Boolean = false,
+    menuOuvert: () -> Unit = {},
     reactions: List<Reaction>, maReaction: MaReaction?,
     repondre: () -> Unit, copier: (Context) -> Unit, reagir: (String?) -> Unit,
     afficherMessage: (String) -> Unit = {},
@@ -1266,6 +1300,8 @@ private fun Bulle(
 ) {
     val ctx = LocalContext.current
     var menu by remember { mutableStateOf(false) }
+    // « Plus » de la barre d'actions du bas (Signal) : ouvre le menu complet du message
+    LaunchedEffect(forcerMenu) { if (forcerMenu) { menu = true; menuOuvert() } }
     val moi = m.deMoi
     // Mon émoji : celui posé dans l'appli, sinon une réaction « de moi » venue d'un autre appareil.
     val monEmoji = maReaction?.emoji ?: reactions.firstOrNull { it.deMoi }?.emoji
@@ -1326,7 +1362,7 @@ private fun Bulle(
                 .combinedClickable(onClick = {
                     if (modeSelection) basculer()
                     else textes.liens.firstOrNull()?.let { ouvrirUrl(ctx, it.url) } ?: run { if (st.toucherOuvreMenu) menu = true }
-                }, onLongClick = { if (modeSelection) basculer() else menu = true })
+                }, onLongClick = { if (modeSelection) basculer() else if (st.barreActions) activer() else menu = true })
                 .padding(horizontal = if (st.plat) 0.dp else 12.dp, vertical = if (st.plat) 2.dp else 8.dp),
         ) {
             val couleur = if (m.type == "autocollant") MaterialTheme.colorScheme.onSurface
@@ -1443,6 +1479,19 @@ private fun Bulle(
                     )
                 }
             }
+        }
+        // Lecteurs (Element) : petites pastilles à droite
+        if (lecteurs.isNotEmpty()) Row(Modifier.align(Alignment.End).padding(top = 2.dp, end = 4.dp)
+            .semantics { contentDescription = "Lu par " + lecteurs.joinToString(", ") }, verticalAlignment = Alignment.CenterVertically) {
+            lecteurs.take(3).forEachIndexed { i, n ->
+                Box(Modifier.offset(x = (-4 * i).dp).border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape)) { PastilleAuteur(n, 16.dp) }
+            }
+            if (lecteurs.size > 3) Text("+${lecteurs.size - 3}", fontSize = 11.sp, color = st.heure ?: MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        // « Vu » (LinkedIn) : sous votre dernier message lu, avec la pastille du contact
+        if (vu) Row(Modifier.align(Alignment.End).padding(top = 2.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Vu ", fontSize = 11.5.sp, color = st.heure ?: MaterialTheme.colorScheme.onSurfaceVariant)
+            PastilleAuteur(c.nom, 16.dp)
         }
     }
     }
@@ -2134,4 +2183,29 @@ private fun Accuse(st: StyleConv, lu: Boolean, recu: Boolean, gris: Color) {
     } else Text(if (recu) "✓✓" else "✓", fontSize = 11.sp, fontWeight = FontWeight.Bold,
         color = if (lu) st.luCouleur else gris,
         modifier = Modifier.semantics { contentDescription = texte })
+}
+
+/** Appui long façon Signal : réactions puis actions, dans une barre en bas de l'écran. */
+@Composable
+private fun BarreActionsMessage(m: Message, monEmoji: String?, teinte: Color, reagir: (String?) -> Unit, repondre: () -> Unit,
+                                transferer: () -> Unit, copier: () -> Unit, supprimer: () -> Unit, plus: () -> Unit) {
+    Surface(tonalElevation = 3.dp) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(vertical = 4.dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                listOf("❤️", "👍", "👎", "😂", "😮", "😢").forEach { e ->
+                    val choisi = monEmoji != null && cleEmoji(monEmoji) == cleEmoji(e)
+                    Text(e, fontSize = 24.sp, modifier = Modifier.clip(CircleShape)
+                        .background(if (choisi) teinte.copy(alpha = 0.2f) else Color.Transparent)
+                        .clickable { reagir(if (choisi) null else e) }.padding(8.dp))
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                ActionSelection(Icons.AutoMirrored.Outlined.Reply, "Répondre", true) { repondre() }
+                ActionSelection(Icons.AutoMirrored.Outlined.Forward, "Transférer", true) { transferer() }
+                ActionSelection(Icons.Outlined.ContentCopy, "Copier", m.texteUtile.isNotEmpty()) { copier() }
+                ActionSelection(Icons.Outlined.DeleteOutline, "Supprimer", true) { supprimer() }
+                ActionSelection(Icons.Outlined.MoreHoriz, "Plus", true) { plus() }
+            }
+        }
+    }
 }

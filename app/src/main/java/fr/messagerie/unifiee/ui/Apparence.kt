@@ -578,9 +578,9 @@ private fun MiniListe(v: Int) {
 private fun resumeStyle(s: Source) = when (s) {
     Source.WHATSAPP -> "Fond beige, bulles vertes, coches bleues"
     Source.TELEGRAM -> "Bulles vert clair, appui = menu, glisser à gauche"
-    Source.SIGNAL -> "Bulles bleues, accusés en cercles"
+    Source.SIGNAL -> "Bulles bleues, accusés en cercles, barre d'actions"
     Source.SMS -> "Bulles Material, « Lu » sous le message"
-    Source.LINKEDIN -> "Fil sans bulles, photo et nom"
+    Source.LINKEDIN -> "Fil sans bulles, photo et nom, « Vu »"
     Source.ELEMENT -> "Bulles discrètes, lecteurs à droite"
     Source.TEAMS -> "Cartes avec nom et heure"
 }

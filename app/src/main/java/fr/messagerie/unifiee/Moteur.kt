@@ -600,11 +600,17 @@ object Moteur {
         portee.launch(Dispatchers.IO) { runCatching { Relais(cfg).luPublic(c.jid, eid) } }
     }
 
+    private val _lecteursElement = MutableStateFlow<Map<String, List<Pair<String, Long>>>>(emptyMap())
+    /** Element : lecteurs de chaque salon (nom, moment de lecture), pour les pastilles sous les messages. */
+    val lecteursElement: StateFlow<Map<String, List<Pair<String, Long>>>> = _lecteursElement
+
     /** Element : qui a lu vos messages (✓✓ bleu). Discussion : le contact ; groupe : quand tous ont lu. Lecture seule. */
     fun actualiserAccusesElement(c: Conversation) {
         if (c.source != Source.ELEMENT || !cfg.relaisConfigure) return
         portee.launch(Dispatchers.IO) {
             val lecteurs = runCatching { Relais(cfg).accuses(c.jid) }.getOrNull()?.filter { it.first != cfg.matrixUtilisateur } ?: return@launch
+            // Pour les pastilles des lecteurs (style Element) : nom lisible et moment de lecture de chacun
+            _lecteursElement.update { it + (c.cle to lecteurs.map { (id, t) -> nomReaction(id) to t }) }
             if (lecteurs.isEmpty()) return@launch
             val ts = if (c.estGroupe) lecteurs.minOf { it.second } else lecteurs.maxOf { it.second }
             val avant = archive.curseur("luPar.${c.cle}")?.toLongOrNull() ?: 0

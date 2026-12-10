@@ -43,6 +43,9 @@ data class StyleConv(
     val saisie: Color? = null,               // champ de saisie
     val glisser: Int = 1,                    // glisser pour répondre : 1 vers la droite, -1 vers la gauche
     val toucherOuvreMenu: Boolean = false,   // un simple appui ouvre réactions et actions (Telegram)
+    val lecteurs: Boolean = false,           // pastilles des lecteurs sous le dernier message lu (Element)
+    val vu: Boolean = false,                 // « Vu » avec la pastille du contact sous votre dernier message lu (LinkedIn)
+    val barreActions: Boolean = false,       // appui long : réactions et actions dans une barre en bas (Signal)
 )
 
 /** Le style d'une conversation : celui de l'appli d'origine si l'interrupteur de la messagerie est activé. */
@@ -73,10 +76,10 @@ fun styleOrigine(s: Source, sombre: Boolean): StyleConv = when (s) {
             puceJour = Color(0x2E000000), puceJourTexte = Color.White, saisie = Color.White, glisser = -1, toucherOuvreMenu = true)
     Source.SIGNAL -> if (sombre) StyleConv(true, fond = Color(0xFF121212), enTete = Color(0xFF121212), enTeteTexte = Color(0xFFE9E9E9),
             bulleMoi = Color(0xFF2C6BED), texteMoi = Color.White, bulleAutre = Color(0xFF303133), texteAutre = Color(0xFFE9E9E9),
-            heure = Color(0xFFA0A0A5), rayon = 18, heureSous = true, accuses = Accuses.CERCLES, luCouleur = Color(0xFFA0A0A5), saisie = Color(0xFF303133))
+            heure = Color(0xFFA0A0A5), rayon = 18, heureSous = true, accuses = Accuses.CERCLES, luCouleur = Color(0xFFA0A0A5), saisie = Color(0xFF303133), barreActions = true)
         else StyleConv(true, fond = Color.White, enTete = Color.White, enTeteTexte = Color(0xFF1B1B1D),
             bulleMoi = Color(0xFF2C6BED), texteMoi = Color.White, bulleAutre = Color(0xFFE9E9EB), texteAutre = Color(0xFF1B1B1D),
-            heure = Color(0xFF6B6B70), rayon = 18, heureSous = true, accuses = Accuses.CERCLES, luCouleur = Color(0xFF6B6B70), saisie = Color(0xFFF0F0F2))
+            heure = Color(0xFF6B6B70), rayon = 18, heureSous = true, accuses = Accuses.CERCLES, luCouleur = Color(0xFF6B6B70), saisie = Color(0xFFF0F0F2), barreActions = true)
     Source.SMS -> if (sombre) StyleConv(true, fond = Color(0xFF131314), enTete = Color(0xFF131314), enTeteTexte = Color(0xFFE3E3E3),
             bulleMoi = Color(0xFF0842A0), texteMoi = Color(0xFFD3E3FD), bulleAutre = Color(0xFF303030), texteAutre = Color(0xFFE3E3E3),
             heure = Color(0xFFC4C7C5), rayon = 20, heureSous = true, accuses = Accuses.TEXTE, saisie = Color(0xFF303030))
@@ -84,15 +87,15 @@ fun styleOrigine(s: Source, sombre: Boolean): StyleConv = when (s) {
             bulleMoi = Color(0xFFD3E3FD), texteMoi = Color(0xFF041E49), bulleAutre = Color(0xFFE9EEF6), texteAutre = Color(0xFF1F1F1F),
             heure = Color(0xFF444746), rayon = 20, heureSous = true, accuses = Accuses.TEXTE, saisie = Color(0xFFE9EEF6))
     Source.LINKEDIN -> if (sombre) StyleConv(true, fond = Color(0xFF1B1F23), enTete = Color(0xFF1B1F23), enTeteTexte = Color(0xFFE9E9E9),
-            texteMoi = Color(0xFFE9E9E9), texteAutre = Color(0xFFE9E9E9), heure = Color(0xFFA0A0A0), plat = true, accuses = Accuses.AUCUN, saisie = Color(0xFF38434F))
+            texteMoi = Color(0xFFE9E9E9), texteAutre = Color(0xFFE9E9E9), heure = Color(0xFFA0A0A0), plat = true, accuses = Accuses.AUCUN, saisie = Color(0xFF38434F), vu = true)
         else StyleConv(true, fond = Color.White, enTete = Color.White, enTeteTexte = Color(0xFF191919),
-            texteMoi = Color(0xFF191919), texteAutre = Color(0xFF191919), heure = Color(0xFF666666), plat = true, accuses = Accuses.AUCUN, saisie = Color(0xFFF3F2EF))
+            texteMoi = Color(0xFF191919), texteAutre = Color(0xFF191919), heure = Color(0xFF666666), plat = true, accuses = Accuses.AUCUN, saisie = Color(0xFFF3F2EF), vu = true)
     Source.ELEMENT -> if (sombre) StyleConv(true, fond = Color(0xFF101317), enTete = Color(0xFF101317), enTeteTexte = Color(0xFFEBEEF2),
             bulleMoi = Color(0xFF1F3A32), texteMoi = Color(0xFFEBEEF2), bulleAutre = Color(0xFF26282D), texteAutre = Color(0xFFEBEEF2),
-            heure = Color(0xFF9199A4), rayon = 12, luCouleur = Color(0xFF0DBD8C), saisie = Color(0xFF26282D))
+            heure = Color(0xFF9199A4), rayon = 12, luCouleur = Color(0xFF0DBD8C), saisie = Color(0xFF26282D), lecteurs = true)
         else StyleConv(true, fond = Color.White, enTete = Color.White, enTeteTexte = Color(0xFF1B1D22),
             bulleMoi = Color(0xFFE3F5EE), texteMoi = Color(0xFF1B1D22), bulleAutre = Color(0xFFF0F2F5), texteAutre = Color(0xFF1B1D22),
-            heure = Color(0xFF656D77), rayon = 12, luCouleur = Color(0xFF0B6E4F), saisie = Color(0xFFF0F2F5))
+            heure = Color(0xFF656D77), rayon = 12, luCouleur = Color(0xFF0B6E4F), saisie = Color(0xFFF0F2F5), lecteurs = true)
     Source.TEAMS -> if (sombre) StyleConv(true, fond = Color(0xFF1F1F1F), enTete = Color(0xFF292929), enTeteTexte = Color.White,
             bulleMoi = Color(0xFF2F2F4A), texteMoi = Color.White, bulleAutre = Color(0xFF292929), texteAutre = Color.White,
             heure = Color(0xFFADADAD), rayon = 6, cartes = true, accuses = Accuses.AUCUN)
