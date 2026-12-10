@@ -153,6 +153,11 @@ class Config(context: Context) {
     }
     var couleursDynamiques: Boolean get() = p.getBoolean("dynamique", false); set(v) = p.edit().putBoolean("dynamique", v).apply()
     var verifierMaj: Boolean get() = p.getBoolean("verifierMaj", true); set(v) = p.edit().putBoolean("verifierMaj", v).apply()
+    /** Mise à jour automatique en arrière-plan (MajAuto), activée par défaut. */
+    var majAuto: Boolean get() = p.getBoolean("majAuto", true); set(v) = p.edit().putBoolean("majAuto", v).apply()
+    var majAutoEnCours: String get() = p.getString("majAutoEnCours", "") ?: ""; set(v) = p.edit().putString("majAutoEnCours", v).apply()
+    var majAutoJournal: String get() = p.getString("majAutoJournal", "") ?: ""; set(v) = p.edit().putString("majAutoJournal", v).apply()
+    var majAutoPrevenue: Int get() = p.getInt("majAutoPrevenue", 0); set(v) = p.edit().putInt("majAutoPrevenue", v).apply()
 
     // Historique des fichiers importés (gardé dans les données privées de l'appli)
     data class Import(val nom: String, val date: Long, val faits: String, val contenu: String)
