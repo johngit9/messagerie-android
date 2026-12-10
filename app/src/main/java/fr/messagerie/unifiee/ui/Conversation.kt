@@ -51,6 +51,11 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -72,6 +77,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material.icons.automirrored.outlined.Reply
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
@@ -459,6 +465,23 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
         if (ok) choisirContact.launch(null) else permissionContacts.launch(android.Manifest.permission.READ_CONTACTS)
     }
 
+    // Style de l'appli d'origine (Réglages > Apparence > Style des conversations)
+    val st = styleConv(c.source)
+    // Element : pastilles des lecteurs sous le dernier message que chacun a lu
+    val lecteursSalon = Moteur.lecteursElement.collectAsState().value[c.cle].orEmpty()
+    val lecteursParMessage = remember(historique, lecteursSalon, st.lecteurs) {
+        if (!st.lecteurs) emptyMap() else lecteursSalon.mapNotNull { (nom, t) -> historique.lastOrNull { it.date <= t }?.let { it.cle to nom } }
+            .groupBy({ it.first }, { it.second })
+    }
+    // LinkedIn : « Vu » sous votre dernier message lu par le contact
+    val luContact = e.lusParContacts[c.cle] ?: 0L
+    val cleVu = remember(historique, luContact, st.vu) {
+        if (!st.vu || luContact <= 0) null else historique.lastOrNull { it.deMoi && it.date <= luContact }?.cle
+    }
+    // Signal : l'appui long met le message en avant et ouvre la barre d'actions du bas
+    var messageActif by remember(c.cle) { mutableStateOf<Message?>(null) }
+    var menuPour by remember(c.cle) { mutableStateOf<String?>(null) }
+    androidx.activity.compose.BackHandler(enabled = messageActif != null) { messageActif = null }
     Scaffold(
         snackbarHost = { SnackbarHost(snack) },
         topBar = {
@@ -503,11 +526,11 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
                                 ecrivent.size == 2 -> "${ecrivent[0]} et ${ecrivent[1]} écrivent…"
                                 else -> "${ecrivent.size} personnes écrivent…"
                             },
-                            style = MaterialTheme.typography.labelMedium, color = c.source.teinte(), fontStyle = FontStyle.Italic,
+                            style = MaterialTheme.typography.labelMedium, color = st.enTeteTexte?.copy(alpha = 0.8f) ?: c.source.teinte(), fontStyle = FontStyle.Italic,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                         else Text(e.libelleSource(c) + (if (c.estGroupe) " · groupe" else "") +
                             when (fr.messagerie.unifiee.Presences.etat.collectAsState().value[c.cle]) { "online" -> " · en ligne"; "unavailable" -> " · absent"; else -> "" },
-                            style = MaterialTheme.typography.labelMedium, color = c.source.teinte())
+                            style = MaterialTheme.typography.labelMedium, color = st.enTeteTexte?.copy(alpha = 0.75f) ?: c.source.teinte())
                     }
                     }
                 },
@@ -595,7 +618,11 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
                     }
                     Spacer(Modifier.width(4.dp))
                 },
-                colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
+                    containerColor = st.enTete ?: MaterialTheme.colorScheme.surfaceContainerLow,
+                    titleContentColor = st.enTeteTexte ?: MaterialTheme.colorScheme.onSurface,
+                    navigationIconContentColor = st.enTeteTexte ?: MaterialTheme.colorScheme.onSurface,
+                    actionIconContentColor = st.enTeteTexte ?: MaterialTheme.colorScheme.onSurfaceVariant),
             )
         },
     ) { pad ->
@@ -615,30 +642,41 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
             }
             // Anti-spam : alerte sur une conversation suspecte (score ≥ 30), avec le pourquoi
             e.risques[c.cle]?.takeIf { !it.manuel || it.estSpam }?.let { v -> AlerteSpam(v) { spam -> Moteur.marquerSpam(c, spam) } }
-            LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = liste, reverseLayout = true, contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp)) {
+            LazyColumn(Modifier.weight(1f).fillMaxWidth().fondConversation(st), state = liste, reverseLayout = true, contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp)) {
                 item(key = "resume") { CarteResume(e, c) { brouillon = it } }
                 items(lignes.asReversed(), key = { it.cle }) { l ->
                     when (l) {
-                        is Ligne.Jour -> Text(jourComplet(l.date), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        is Ligne.Jour -> if (st.puceJour != null) Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                            Text(jourComplet(l.date), fontSize = 12.5.sp, color = st.puceJourTexte ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.background(st.puceJour, RoundedCornerShape(8.dp)).padding(horizontal = 12.dp, vertical = 5.dp))
+                        } else Text(jourComplet(l.date), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                         is Ligne.NonLus -> Text("— Nouveaux messages —", fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                         is Ligne.Msg -> androidx.compose.runtime.CompositionLocalProvider(LocalContactConnu provides contactConnu) { Row(Modifier.fillMaxWidth().background(
                             when {
                                 l.m.cle in selection -> c.source.teinte().copy(alpha = 0.14f)
+                                l.m.cle == messageActif?.cle -> c.source.teinte().copy(alpha = 0.14f)
                                 l.m.cle == courant -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.8f)
                                 else -> Color.Transparent
                             }, RoundedCornerShape(14.dp))
                             .then(if (modeSelection) Modifier.clickable { basculerSelection(l.m) } else Modifier)
                             .padding(top = if (l.auteur) 10.dp else 0.dp),
-                            verticalAlignment = Alignment.Bottom) {
+                            verticalAlignment = if (st.plat) Alignment.Top else Alignment.Bottom) {
                             if (modeSelection) { Spacer(Modifier.width(4.dp)); PastilleSelection(l.m.cle in selection, c.source.teinte()); Spacer(Modifier.width(6.dp)) }
+                            // Fil plat (LinkedIn) : photo de chacun, vous compris, en tête de son bloc
+                            if (st.plat) {
+                                Box(Modifier.size(36.dp)) { if (l.auteur) PastilleAuteur(if (l.m.deMoi) "Vous" else l.m.auteur, 36.dp) }
+                                Spacer(Modifier.width(10.dp))
+                            } else
                             // Groupe : pastille de l'expéditeur au bas de son bloc de messages
-                            if ((c.estGroupe || c.estStatuts) && !l.m.deMoi) {
+                            if ((c.estGroupe || c.estStatuts || st.cartes) && !l.m.deMoi) {
                                 Box(Modifier.padding(bottom = 2.dp).size(30.dp)) { if (l.dernier) PastilleAuteur(l.m.auteur) }
                                 Spacer(Modifier.width(6.dp))
                             }
-                            Box(Modifier.weight(1f)) { Bulle(l.m, c, l.auteur, dernier = l.dernier,
+                            Box(Modifier.weight(1f)) { Bulle(l.m, c, l.auteur, dernier = l.dernier, st = st,
+                            lecteurs = lecteursParMessage[l.m.cle].orEmpty(), vu = l.m.cle == cleVu,
+                            activer = { messageActif = l.m }, forcerMenu = menuPour == l.m.cle, menuOuvert = { menuPour = null },
                             reactions = reactions[l.m.cle].orEmpty(), maReaction = mesReactions[l.m.cle],
                             repondre = { reponseA = l.m },
                             copier = { copier(it, l.m.texteUtile); afficher("Texte copié") },
@@ -669,6 +707,16 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
             }
 
             // --- Sélection : actions avec libellés (pas d'icônes seules à deviner)
+            if (messageActif != null && !modeSelection) messageActif?.let { m ->
+                val ctxAct = LocalContext.current
+                BarreActionsMessage(m, mesReactions[m.cle]?.emoji, c.source.teinte(),
+                    reagir = { emoji -> messageActif = null; vm.reagir(m, c, emoji) { afficher(it) } },
+                    repondre = { messageActif = null; reponseA = m },
+                    transferer = { messageActif = null; selection = setOf(m.cle); modeSelection = true; transfert = true },
+                    copier = { messageActif = null; copier(ctxAct, m.texteUtile); afficher("Texte copié") },
+                    supprimer = { messageActif = null; aSupprimer = setOf(m.cle) },
+                    plus = { messageActif = null; menuPour = m.cle })
+            } else
             if (modeSelection) Surface(tonalElevation = 3.dp) {
                 val ctxSel = LocalContext.current
                 val choisis = historique.filter { it.cle in selection }
@@ -1001,7 +1049,7 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
                                 }
                             }
                         }
-                        Surface(shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest, modifier = Modifier.weight(1f)) {
+                        Surface(shape = RoundedCornerShape(26.dp), color = st.saisie ?: MaterialTheme.colorScheme.surfaceContainerHighest, modifier = Modifier.weight(1f)) {
                             Column {
                                 Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(horizontal = 2.dp)) {
                                     if (!dessous && Moteur.imagePossible(c)) boutonJoindre() else Spacer(Modifier.width(14.dp))
@@ -1212,9 +1260,9 @@ private val COULEURS_AUTEURS = listOf(0xFF1E88E5, 0xFFD81B60, 0xFF8E24AA, 0xFF43
 private fun couleurAuteur(nom: String) = Color(COULEURS_AUTEURS[Math.floorMod(nom.hashCode(), COULEURS_AUTEURS.size)])
 
 @Composable
-private fun PastilleAuteur(nom: String) {
+private fun PastilleAuteur(nom: String, taille: androidx.compose.ui.unit.Dp = 30.dp) {
     val initiale = nom.trim().firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString() ?: "?"
-    Box(Modifier.size(30.dp).background(couleurAuteur(nom), CircleShape), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(taille).background(couleurAuteur(nom), CircleShape), contentAlignment = Alignment.Center) {
         Text(initiale, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
     }
 }
@@ -1226,6 +1274,12 @@ private val emojisRapides = listOf("👍", "❤️", "😂", "😮", "😢", "�
 @Composable
 private fun Bulle(
     m: Message, c: Conversation, afficherAuteur: Boolean, dernier: Boolean = true,
+    st: StyleConv = StyleConv(),
+    lecteurs: List<String> = emptyList(),
+    vu: Boolean = false,
+    activer: () -> Unit = {},
+    forcerMenu: Boolean = false,
+    menuOuvert: () -> Unit = {},
     reactions: List<Reaction>, maReaction: MaReaction?,
     repondre: () -> Unit, copier: (Context) -> Unit, reagir: (String?) -> Unit,
     afficherMessage: (String) -> Unit = {},
@@ -1246,27 +1300,78 @@ private fun Bulle(
 ) {
     val ctx = LocalContext.current
     var menu by remember { mutableStateOf(false) }
+    // « Plus » de la barre d'actions du bas (Signal) : ouvre le menu complet du message
+    LaunchedEffect(forcerMenu) { if (forcerMenu) { menu = true; menuOuvert() } }
     val moi = m.deMoi
     // Mon émoji : celui posé dans l'appli, sinon une réaction « de moi » venue d'un autre appareil.
     val monEmoji = maReaction?.emoji ?: reactions.firstOrNull { it.deMoi }?.emoji
-    Column(Modifier.fillMaxWidth().padding(top = 2.dp),
-        horizontalAlignment = if (moi) Alignment.End else Alignment.Start) {
-        if ((c.estGroupe || c.estStatuts) && !moi && afficherAuteur) {
+    // Glisser la bulle pour répondre (vers la droite ; vers la gauche façon Telegram)
+    val portee = rememberCoroutineScope()
+    val haptique = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val decalage = remember { androidx.compose.animation.core.Animatable(0f) }
+    val seuil = with(androidx.compose.ui.platform.LocalDensity.current) { 64.dp.toPx() }
+    Box(Modifier.fillMaxWidth()) {
+    if (decalage.value != 0f) Icon(Icons.AutoMirrored.Outlined.Reply, null,
+        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = (kotlin.math.abs(decalage.value) / seuil).coerceIn(0f, 1f)),
+        modifier = Modifier.align(if (st.glisser > 0) Alignment.CenterStart else Alignment.CenterEnd).padding(horizontal = 8.dp).size(22.dp))
+    Column(Modifier.fillMaxWidth().padding(top = 2.dp)
+        .offset { androidx.compose.ui.unit.IntOffset(decalage.value.toInt(), 0) }
+        .pointerInput(st.glisser, modeSelection) {
+            if (modeSelection || st.glisser == 0) return@pointerInput
+            var vibre = false
+            detectHorizontalDragGestures(
+                onDragStart = { vibre = false },
+                onDragEnd = {
+                    if (kotlin.math.abs(decalage.value) >= seuil) repondre()
+                    portee.launch { decalage.animateTo(0f) }
+                },
+                onDragCancel = { portee.launch { decalage.animateTo(0f) } },
+            ) { changement, d ->
+                val v = decalage.value + d
+                val borne = if (st.glisser > 0) v.coerceIn(0f, seuil * 1.4f) else v.coerceIn(-seuil * 1.4f, 0f)
+                if (!vibre && kotlin.math.abs(borne) >= seuil) { vibre = true; haptique.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress) }
+                changement.consume()
+                portee.launch { decalage.snapTo(borne) }
+            }
+        },
+        horizontalAlignment = if (moi && !st.plat) Alignment.End else Alignment.Start) {
+        if ((c.estGroupe || c.estStatuts) && !moi && afficherAuteur && !st.plat && !st.cartes) {
             Text(m.auteur, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = couleurAuteur(m.auteur), modifier = Modifier.padding(start = 12.dp, bottom = 3.dp))
         }
+        // Fil plat (LinkedIn) : nom et heure en tête du bloc
+        if (st.plat && afficherAuteur) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 2.dp)) {
+            Text(if (moi) "Vous" else m.auteur, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = st.texteAutre ?: MaterialTheme.colorScheme.onSurface)
+            Text(" · " + heure(m.date), fontSize = 12.5.sp, color = st.heure ?: MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         // Bloc de messages : coins resserrés du côté de l'expéditeur entre deux bulles du même bloc
-        val haut = if (afficherAuteur) 18.dp else 5.dp
-        val bas = if (dernier) 18.dp else 5.dp
-        val forme = if (moi) RoundedCornerShape(18.dp, haut, bas, 18.dp) else RoundedCornerShape(haut, 18.dp, 18.dp, bas)
+        val r = st.rayon.dp
+        val serre = if (st.rayon <= 8) r else 5.dp
+        val (haut, bas) = when {
+            st.pointeHaut -> (if (afficherAuteur) 0.dp else r) to r          // pointe en haut du premier message (WhatsApp)
+            st.pointeBas -> (if (afficherAuteur) r else 6.dp) to (if (dernier) 4.dp else 6.dp)   // pointe en bas du dernier (Telegram)
+            else -> (if (afficherAuteur) r else serre) to (if (dernier) r else serre)
+        }
+        val forme = if (moi) RoundedCornerShape(r, haut, bas, r) else RoundedCornerShape(haut, r, r, bas)
         // Texte affiché et liens (Markdown [texte](adresse), HTML <a href>, adresses écrites en clair)
         val textes = remember(m.texte, m.html) { analyserTexte(m.texte, m.html) }
+        val sansBulle = m.type == "autocollant" || st.plat
         Column(
-            Modifier.widthIn(max = 300.dp)
-                .background(if (m.type == "autocollant") Color.Transparent else if (moi) c.source.teinte() else MaterialTheme.colorScheme.surfaceContainerHigh, forme)
-                .combinedClickable(onClick = { if (modeSelection) basculer() else textes.liens.firstOrNull()?.let { ouvrirUrl(ctx, it.url) } }, onLongClick = { if (modeSelection) basculer() else menu = true })
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+            (if (st.plat) Modifier.fillMaxWidth() else Modifier.widthIn(max = 300.dp))
+                .then(if (st.ombre && !sansBulle) Modifier.shadow(1.dp, forme) else Modifier)
+                .background(if (sansBulle) Color.Transparent else if (moi) st.bulleMoi ?: c.source.teinte() else st.bulleAutre ?: MaterialTheme.colorScheme.surfaceContainerHigh, forme)
+                .combinedClickable(onClick = {
+                    if (modeSelection) basculer()
+                    else textes.liens.firstOrNull()?.let { ouvrirUrl(ctx, it.url) } ?: run { if (st.toucherOuvreMenu) menu = true }
+                }, onLongClick = { if (modeSelection) basculer() else if (st.barreActions) activer() else menu = true })
+                .padding(horizontal = if (st.plat) 0.dp else 12.dp, vertical = if (st.plat) 2.dp else 8.dp),
         ) {
-            val couleur = if (moi && m.type != "autocollant") Color.White else MaterialTheme.colorScheme.onSurface
+            val couleur = if (m.type == "autocollant") MaterialTheme.colorScheme.onSurface
+                else if (moi) st.texteMoi ?: Color.White else st.texteAutre ?: MaterialTheme.colorScheme.onSurface
+            // Cartes (Teams) : nom et heure en haut de la carte des autres
+            if (st.cartes && !moi && afficherAuteur) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 3.dp)) {
+                Text(m.auteur, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = couleur)
+                Text("  " + heure(m.date), fontSize = 12.sp, color = st.heure ?: couleur.copy(alpha = 0.7f))
+            }
             // Photos, vidéos, fichiers, positions : leur toucher ouvre le média ; l'appui long ouvre le menu (réagir, répondre…)
             val appuiLong = { if (modeSelection) basculer() else menu = true }
             // Réponse : le message cité, touché = on y remonte
@@ -1296,20 +1401,26 @@ private fun Bulle(
                     }
                 }
             }
-            Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+            val lu = luParContact >= m.date && luParContact > 0
+            val recu = lu || (recuParContact >= m.date && recuParContact > 0)
+            val heureDans = !st.heureSous && !st.plat && !(st.cartes && !moi && afficherAuteur)
+            val accuseDans = moi && c.source != Source.TEAMS && !st.heureSous && st.accuses != Accuses.AUCUN
+            if (favori || m.modifie || heureDans || accuseDans) Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically) {
                 if (favori) { Icon(Icons.Outlined.Star, "Favori", tint = couleur.copy(alpha = 0.8f), modifier = Modifier.size(12.dp)); Spacer(Modifier.width(3.dp)) }
-                if (m.modifie) { Text("modifié · ", fontSize = 10.sp, fontStyle = FontStyle.Italic, color = couleur.copy(alpha = 0.7f)) }
-                Text(heure(m.date), fontSize = 10.sp, color = couleur.copy(alpha = 0.7f))
-                // Statut de vos messages : ✓ envoyé, ✓✓ gris distribué, ✓✓ bleu lu (si la messagerie le transmet)
-                if (moi && c.source != Source.TEAMS) {
-                    val lu = luParContact >= m.date && luParContact > 0
-                    val recu = lu || (recuParContact >= m.date && recuParContact > 0)
-                    Spacer(Modifier.width(3.dp))
-                    Text(if (recu) "✓✓" else "✓", fontSize = 11.sp, fontWeight = FontWeight.Bold,
-                        color = if (lu) Color(0xFF7FD4FF) else couleur.copy(alpha = 0.7f),
-                        modifier = Modifier.semantics { contentDescription = when { lu -> "Lu"; recu -> "Distribué"; else -> "Envoyé" } })
-                }
+                if (m.modifie) { Text("modifié" + if (heureDans) " · " else "", fontSize = 10.sp, fontStyle = FontStyle.Italic, color = st.heure ?: couleur.copy(alpha = 0.7f)) }
+                if (heureDans) Text(heure(m.date), fontSize = 10.sp, color = st.heure ?: couleur.copy(alpha = 0.7f))
+                // Statut de vos messages : ✓ envoyé, ✓✓ gris distribué, ✓✓ en couleur lu (si la messagerie le transmet)
+                if (accuseDans) { Spacer(Modifier.width(3.dp)); Accuse(st, lu, recu, st.heure ?: couleur.copy(alpha = 0.7f)) }
             }
+        }
+        // Heure et accusé sous la bulle, en fin de bloc (Signal, SMS)
+        if (st.heureSous && dernier) Row(Modifier.padding(top = 2.dp, start = 8.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            val gris = st.heure ?: MaterialTheme.colorScheme.onSurfaceVariant
+            val lu = luParContact >= m.date && luParContact > 0
+            val recu = lu || (recuParContact >= m.date && recuParContact > 0)
+            if (moi && st.accuses == Accuses.TEXTE) Text((if (lu) "Lu" else if (recu) "Distribué" else "Envoyé") + " · ", fontSize = 11.5.sp, color = gris)
+            Text(heure(m.date), fontSize = 11.5.sp, color = gris)
+            if (moi && st.accuses == Accuses.CERCLES) { Spacer(Modifier.width(4.dp)); Accuse(st, lu, recu, gris) }
         }
         // Fil de discussion : nombre de réponses, ouvert au toucher
         if (reponsesFil > 0) Text("💬 $reponsesFil réponse" + (if (reponsesFil > 1) "s" else "") + " dans le fil ›", fontSize = 13.sp,
@@ -1369,6 +1480,20 @@ private fun Bulle(
                 }
             }
         }
+        // Lecteurs (Element) : petites pastilles à droite
+        if (lecteurs.isNotEmpty()) Row(Modifier.align(Alignment.End).padding(top = 2.dp, end = 4.dp)
+            .semantics { contentDescription = "Lu par " + lecteurs.joinToString(", ") }, verticalAlignment = Alignment.CenterVertically) {
+            lecteurs.take(3).forEachIndexed { i, n ->
+                Box(Modifier.offset(x = (-4 * i).dp).border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape)) { PastilleAuteur(n, 16.dp) }
+            }
+            if (lecteurs.size > 3) Text("+${lecteurs.size - 3}", fontSize = 11.sp, color = st.heure ?: MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        // « Vu » (LinkedIn) : sous votre dernier message lu, avec la pastille du contact
+        if (vu) Row(Modifier.align(Alignment.End).padding(top = 2.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Vu ", fontSize = 11.5.sp, color = st.heure ?: MaterialTheme.colorScheme.onSurfaceVariant)
+            PastilleAuteur(c.nom, 16.dp)
+        }
+    }
     }
     if (menu) FeuilleMessage(m, c, monEmoji, fermer = { menu = false },
         reagir = { menu = false; reagir(it) }, repondre = { menu = false; repondre() }, copier = { menu = false; copier(ctx) },
@@ -2044,5 +2169,43 @@ private fun ActionSelection(icone: androidx.compose.ui.graphics.vector.ImageVect
         Icon(icone, null, tint = couleur)
         Spacer(Modifier.size(2.dp))
         Text(libelle, fontSize = 12.sp, color = couleur, maxLines = 1)
+    }
+}
+
+/** Accusé d'un message envoyé, dessiné à la façon de la messagerie (coches ou cercles). */
+@Composable
+private fun Accuse(st: StyleConv, lu: Boolean, recu: Boolean, gris: Color) {
+    val texte = when { lu -> "Lu"; recu -> "Distribué"; else -> "Envoyé" }
+    if (st.accuses == Accuses.CERCLES) Row(Modifier.semantics { contentDescription = texte }) {
+        val icone = if (lu) Icons.Filled.CheckCircle else Icons.Outlined.CheckCircle
+        Icon(icone, null, tint = gris, modifier = Modifier.size(13.dp))
+        if (recu) Icon(icone, null, tint = gris, modifier = Modifier.offset(x = (-4).dp).size(13.dp))
+    } else Text(if (recu) "✓✓" else "✓", fontSize = 11.sp, fontWeight = FontWeight.Bold,
+        color = if (lu) st.luCouleur else gris,
+        modifier = Modifier.semantics { contentDescription = texte })
+}
+
+/** Appui long façon Signal : réactions puis actions, dans une barre en bas de l'écran. */
+@Composable
+private fun BarreActionsMessage(m: Message, monEmoji: String?, teinte: Color, reagir: (String?) -> Unit, repondre: () -> Unit,
+                                transferer: () -> Unit, copier: () -> Unit, supprimer: () -> Unit, plus: () -> Unit) {
+    Surface(tonalElevation = 3.dp) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(vertical = 4.dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                listOf("❤️", "👍", "👎", "😂", "😮", "😢").forEach { e ->
+                    val choisi = monEmoji != null && cleEmoji(monEmoji) == cleEmoji(e)
+                    Text(e, fontSize = 24.sp, modifier = Modifier.clip(CircleShape)
+                        .background(if (choisi) teinte.copy(alpha = 0.2f) else Color.Transparent)
+                        .clickable { reagir(if (choisi) null else e) }.padding(8.dp))
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                ActionSelection(Icons.AutoMirrored.Outlined.Reply, "Répondre", true) { repondre() }
+                ActionSelection(Icons.AutoMirrored.Outlined.Forward, "Transférer", true) { transferer() }
+                ActionSelection(Icons.Outlined.ContentCopy, "Copier", m.texteUtile.isNotEmpty()) { copier() }
+                ActionSelection(Icons.Outlined.DeleteOutline, "Supprimer", true) { supprimer() }
+                ActionSelection(Icons.Outlined.MoreHoriz, "Plus", true) { plus() }
+            }
+        }
     }
 }

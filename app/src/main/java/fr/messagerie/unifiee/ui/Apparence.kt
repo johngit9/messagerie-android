@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FormatSize
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.RestartAlt
@@ -122,6 +124,9 @@ internal fun PageAffichage() {
             Icons.Outlined.Apps, 0xFF6741D9),
         ElementSous("Couleur de chaque messagerie", Affichage.couleurs.size.let { if (it == 0) "Couleurs d'origine" else "$it personnalisée(s)" },
             Icons.Outlined.ColorLens, 0xFFE8590C),
+        ElementSous("Style des conversations", Source.entries.count { Affichage.styleOrigine[it] != false }.let { n ->
+            when (n) { Source.entries.size -> "Comme chaque appli d'origine"; 0 -> "Style unifié partout"; else -> "$n messagerie(s) comme l'appli d'origine" } },
+            Icons.Outlined.Forum, 0xFF2B8A3E),
     ))
 
     if (sous == "Écran des messages") CarteRubrique(Icons.Outlined.ViewAgenda, "Écran des messages") {
@@ -196,6 +201,25 @@ internal fun PageAffichage() {
         }
     }
 
+    if (sous == "Style des conversations") CarteRubrique(Icons.Outlined.Forum, "Style des conversations") {
+        Explication("Activé : la conversation reprend les repères de l'appli d'origine (bulles, fond, en-tête, coches, glisser pour répondre). " +
+            "Désactivé : le style unifié de Messagerie. La liste des conversations ne change pas.")
+        Source.entries.forEachIndexed { i, src ->
+            if (i > 0) HorizontalDivider()
+            val actif = Affichage.styleOrigine[src] != false
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                .clickable { Affichage.styleOrigine[src] = !actif; cfg.definirStyleOrigine(src, !actif) }) {
+                LogoSource(src, 28.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+                    Text(src.libelle, fontWeight = FontWeight.Medium)
+                    Text(if (actif) resumeStyle(src) else "Style unifié", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                androidx.compose.material3.Switch(checked = actif, onCheckedChange = { Affichage.styleOrigine[src] = it; cfg.definirStyleOrigine(src, it) })
+            }
+        }
+    }
+
     if (sous == "Couleur de chaque messagerie") CarteRubrique(Icons.Outlined.ColorLens, "Couleur de chaque messagerie") {
         Explication("Pour le logo, vos bulles, les boutons et les notifications. Touchez une messagerie pour la changer.")
         Source.entries.forEachIndexed { i, src ->
@@ -226,7 +250,7 @@ internal fun PageAffichage() {
         Affichage.zoom = 100; Affichage.texte = 100; Affichage.police = 0; cfg.police = 0; Affichage.accent = 0L; Affichage.theme = 0; Affichage.couleurs.clear()
         Affichage.design = 0; Affichage.haut = 1; Affichage.barreBas = true; Affichage.bandeau = 0L
         cfg.zoom = 100; cfg.tailleTexte = 100; cfg.accent = 0L; cfg.theme = 0; cfg.design = 0; cfg.haut = 1; cfg.barreBas = true; cfg.couleurBandeau = 0L
-        Source.entries.forEach { cfg.definirCouleur(it, 0L) }
+        Source.entries.forEach { cfg.definirCouleur(it, 0L); cfg.definirStyleOrigine(it, true); Affichage.styleOrigine[it] = true }
     }, modifier = Modifier.fillMaxWidth()) {
         Icon(Icons.Outlined.RestartAlt, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
         Text("Tout remettre comme à l'origine")
@@ -548,4 +572,15 @@ private fun MiniListe(v: Int) {
             }
         }
     }
+}
+
+/** Ce que reprend le style d'origine, en quelques mots. */
+private fun resumeStyle(s: Source) = when (s) {
+    Source.WHATSAPP -> "Fond beige, bulles vertes, coches bleues"
+    Source.TELEGRAM -> "Bulles vert clair, appui = menu, glisser à gauche"
+    Source.SIGNAL -> "Bulles bleues, accusés en cercles, barre d'actions"
+    Source.SMS -> "Bulles Material, « Lu » sous le message"
+    Source.LINKEDIN -> "Fil sans bulles, photo et nom, « Vu »"
+    Source.ELEMENT -> "Bulles discrètes, lecteurs à droite"
+    Source.TEAMS -> "Cartes avec nom et heure"
 }
