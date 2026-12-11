@@ -184,13 +184,21 @@ class ConversationVM(private val cle: String) : ViewModel() {
         }
     }
 
+    /** Numéro du dernier rechargement demandé : un rechargement plus ancien qui finit après lui n'écrase pas son résultat. */
+    private val generation = java.util.concurrent.atomic.AtomicInteger(0)
+
     /** Relit l'archive (à l'ouverture et à chaque nouveau message). */
     fun actualiser(initial: List<Message>) {
         if (_historique.value.isEmpty()) _historique.value = initial
+        val g = generation.incrementAndGet()
         viewModelScope.launch(Dispatchers.IO) {
             val n = maxOf(200, _historique.value.size)
-            _historique.value = Moteur.archive.messages(cle, null, n)
-            _total.value = Moteur.archive.nombreMessages(cle)
+            val h = Moteur.archive.messages(cle, null, n)
+            val t = Moteur.archive.nombreMessages(cle)
+            // Deux rechargements en parallèle (ouverture + nouveau message) : seul le plus récent s'affiche.
+            if (g != generation.get()) return@launch
+            _historique.value = h
+            _total.value = t
             chargerReactions()
         }
     }
