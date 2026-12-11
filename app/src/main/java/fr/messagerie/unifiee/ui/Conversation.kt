@@ -159,7 +159,6 @@ private sealed class Ligne(val cle: String) {
     class Msg(val m: Message, val auteur: Boolean, val dernier: Boolean = true) : Ligne(m.cle)
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 /** Conversation à ouvrir curseur dans la zone d'écriture (posée juste avant la navigation). */
 object SaisieDemandee {
     @Volatile private var cle: String? = null
@@ -167,6 +166,7 @@ object SaisieDemandee {
     fun prendre(c: String): Boolean = (cle == c).also { if (it) cle = null }
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -> Unit,
     rechercheInitiale: String? = null, messageCible: String? = null, ouvrir: (String) -> Unit = {}) {
