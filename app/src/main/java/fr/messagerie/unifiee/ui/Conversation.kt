@@ -160,6 +160,13 @@ private sealed class Ligne(val cle: String) {
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+/** Conversation à ouvrir curseur dans la zone d'écriture (posée juste avant la navigation). */
+object SaisieDemandee {
+    @Volatile private var cle: String? = null
+    fun demander(c: String) { cle = c }
+    fun prendre(c: String): Boolean = (cle == c).also { if (it) cle = null }
+}
+
 @Composable
 fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -> Unit,
     rechercheInitiale: String? = null, messageCible: String? = null, ouvrir: (String) -> Unit = {}) {
@@ -245,6 +252,15 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
     val focusSaisie = remember { androidx.compose.ui.focus.FocusRequester() }
     val clavier = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     fun allerALaSaisie() { runCatching { focusSaisie.requestFocus(); clavier?.show() } }
+    // Conversation ouverte juste après sa création (nouveau groupe, nouveau message) : prêt à écrire
+    LaunchedEffect(c.cle) {
+        if (SaisieDemandee.prendre(c.cle)) {
+            repeat(5) {   // la zone d'écriture n'est posée qu'à la fin de la transition d'ouverture
+                kotlinx.coroutines.delay(300)
+                if (runCatching { focusSaisie.requestFocus() }.isSuccess) { clavier?.show(); return@LaunchedEffect }
+            }
+        }
+    }
     fun basculerSelection(m: Message) {
         modeSelection = true
         selection = if (m.cle in selection) selection - m.cle else selection + m.cle

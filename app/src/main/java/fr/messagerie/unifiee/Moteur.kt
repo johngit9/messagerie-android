@@ -1690,6 +1690,17 @@ object Moteur {
                 if (s == Source.WHATSAPP) runCatching { Relais(cfg).salonsWhatsApp() }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { memoriserSalonsWhatsApp(it) }
                 delay(2500)
             }
+            // Pas encore dans la liste (aucun message) : on l'ouvre quand même, vide, pour écrire tout de suite
+            val e = _etat.value
+            val jid = if (s == Source.WHATSAPP) e.salonsWhatsApp.entries.firstOrNull { it.value == salon }?.key else salon
+            if (jid != null) {
+                val cle = cleConv(s, jid)
+                if (e.conversations.none { it.cle == cle }) {
+                    discussionsVides[cle] = Conversation(cle, s, jid, nom.trim(), true, System.currentTimeMillis(), emptyList())
+                    recharger()
+                }
+                return@withContext cle to "Groupe créé"
+            }
             null to "Groupe créé : il apparaîtra dans la liste après le premier message"
         } catch (e: Exception) { null to (e.message ?: e.toString()) }
     }
