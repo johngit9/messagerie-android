@@ -541,6 +541,7 @@ private fun CarteConversation(e: Etat, c: Conversation, modifier: Modifier, ouvr
                     color = if (nb > 0) cs.primary else cs.onSurfaceVariant)
             }
             // Aperçu : le texte du dernier message (le résumé IA reste dans la conversation)
+            Moteur.versionTranscriptions.collectAsState().value   // vocal transcrit à l'arrivée : l'aperçu montre son texte
             val apercu = c.messages.lastOrNull()?.let { m -> (if (m.deMoi) "Vous : " else if (c.estGroupe || c.estStatuts) "${m.auteur} : " else "") + apercuMessage(m) } ?: ""
             // Brouillon en cours : montré à la place du dernier message, comme dans les applis officielles
             val brouillon = Moteur.brouillons.collectAsState().value[c.cle]

@@ -1623,26 +1623,21 @@ private fun LecteurVocal(m: Message, couleur: Color) {
         // Transcription (sur le téléphone ; rien n'est envoyé au contact)
         Moteur.versionTranscriptions.collectAsState().value
         val transcrit = Moteur.transcriptionConnue(m)
-        val portee = rememberCoroutineScope()
-        var enCours by remember(m.cle) { mutableStateOf(false) }
-        var avancement by remember(m.cle) { mutableStateOf("") }
-        var erreur by remember(m.cle) { mutableStateOf<String?>(null) }
-        fun lancer() {
-            enCours = true; erreur = null; avancement = ""
-            portee.launch {
-                runCatching { fr.messagerie.unifiee.Transcripteur.transcrire(m) { avancement = it } }
-                    .onSuccess { t -> if (t.isBlank()) erreur = "Aucune parole reconnue" else Moteur.noterTranscription(m, t) }
-                    .onFailure { erreur = "Transcription impossible : " + (it.message ?: it.toString()) }
-                enCours = false
-            }
-        }
+        // File de transcription du Moteur : automatique dès réception, ou « Transcrire » / « Refaire » à la main
+        val avancement = Moteur.transcriptionsEnCours.collectAsState().value[m.cle]
+        val enCours = avancement != null
+        var erreurMicro by remember(m.cle) { mutableStateOf<String?>(null) }
+        val erreur = erreurMicro ?: Moteur.erreursTranscription.collectAsState().value[m.cle]
+        fun lancer() { erreurMicro = null; Moteur.transcrire(m) }
         val micro = androidx.activity.compose.rememberLauncherForActivityResult(
-            androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { ok -> if (ok) lancer() else erreur = "Autorisez le micro pour transcrire" }
+            androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { ok -> if (ok) lancer() else erreurMicro = "Autorisez le micro pour transcrire" }
         val ctx = LocalContext.current
-        fun demander() {
-            val ok = androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.RECORD_AUDIO) ==
-                android.content.pm.PackageManager.PERMISSION_GRANTED
-            if (ok) lancer() else micro.launch(android.Manifest.permission.RECORD_AUDIO)
+        val microOk = androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.RECORD_AUDIO) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        fun demander() { if (microOk) lancer() else micro.launch(android.Manifest.permission.RECORD_AUDIO) }
+        // Vocal reçu affiché sans transcription (arrivé appli fermée, ou plus ancien) : transcrit tout de suite
+        if (Moteur.cfg.transcriptionAuto && !m.deMoi && microOk) LaunchedEffect(m.cle) {
+            if (Moteur.transcriptionConnue(m) == null) Moteur.transcrire(m, manuel = false)
         }
         when {
             enCours -> Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {

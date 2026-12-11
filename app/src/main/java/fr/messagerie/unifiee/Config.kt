@@ -63,6 +63,8 @@ class Config(context: Context) {
     var spamIA: Boolean get() = p.getBoolean("spamIA", false); set(v) = p.edit().putBoolean("spamIA", v).apply()
     /** Appel reçu sur une messagerie : ouvrir l'appli officielle pour décrocher (Messagerie ne gère pas les appels). */
     var appelsOfficiels: Boolean get() = p.getBoolean("appelsOfficiels", true); set(v) = p.edit().putBoolean("appelsOfficiels", v).apply()
+    /** Vocaux reçus transcrits automatiquement dès réception (sur le téléphone). */
+    var transcriptionAuto: Boolean get() = p.getBoolean("transcriptionAuto", true); set(v) = p.edit().putBoolean("transcriptionAuto", v).apply()
     /** Mode vacances : aucune notification pour les messageries et conversations rangées en Pro. */
     /** Votre numéro WhatsApp (saisi à la reconnexion, gardé sur ce téléphone pour la prochaine fois). */
     /** Dernières adresses qui ont répondu : essayées d'abord au lancement suivant. */
