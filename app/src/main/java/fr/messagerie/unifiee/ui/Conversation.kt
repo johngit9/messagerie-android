@@ -159,6 +159,13 @@ private sealed class Ligne(val cle: String) {
     class Msg(val m: Message, val auteur: Boolean, val dernier: Boolean = true) : Ligne(m.cle)
 }
 
+/** Conversation à ouvrir curseur dans la zone d'écriture (posée juste avant la navigation). */
+object SaisieDemandee {
+    @Volatile private var cle: String? = null
+    fun demander(c: String) { cle = c }
+    fun prendre(c: String): Boolean = (cle == c).also { if (it) cle = null }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -> Unit,
@@ -241,6 +248,19 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
     var transfertEnCours by remember { mutableStateOf(false) }
     var aSupprimer by remember { mutableStateOf<Set<String>?>(null) }
     fun quitterSelection() { modeSelection = false; selection = emptySet() }
+    // Toucher un message (sans lien ni autre action) : le curseur va dans la zone d'écriture, clavier ouvert
+    val focusSaisie = remember { androidx.compose.ui.focus.FocusRequester() }
+    val clavier = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    fun allerALaSaisie() { runCatching { focusSaisie.requestFocus(); clavier?.show() } }
+    // Conversation ouverte juste après sa création (nouveau groupe, nouveau message) : prêt à écrire
+    LaunchedEffect(c.cle) {
+        if (SaisieDemandee.prendre(c.cle)) {
+            repeat(5) {   // la zone d'écriture n'est posée qu'à la fin de la transition d'ouverture
+                kotlinx.coroutines.delay(300)
+                if (runCatching { focusSaisie.requestFocus() }.isSuccess) { clavier?.show(); return@LaunchedEffect }
+            }
+        }
+    }
     fun basculerSelection(m: Message) {
         modeSelection = true
         selection = if (m.cle in selection) selection - m.cle else selection + m.cle
@@ -676,9 +696,9 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
                             }
                             Box(Modifier.weight(1f)) { Bulle(l.m, c, l.auteur, dernier = l.dernier, st = st,
                             lecteurs = lecteursParMessage[l.m.cle].orEmpty(), vu = l.m.cle == cleVu,
-                            activer = { messageActif = l.m }, forcerMenu = menuPour == l.m.cle, menuOuvert = { menuPour = null },
+                            activer = { messageActif = l.m }, toucher = { allerALaSaisie() }, forcerMenu = menuPour == l.m.cle, menuOuvert = { menuPour = null },
                             reactions = reactions[l.m.cle].orEmpty(), maReaction = mesReactions[l.m.cle],
-                            repondre = { reponseA = l.m },
+                            repondre = { reponseA = l.m; allerALaSaisie() },
                             copier = { copier(it, l.m.texteUtile); afficher("Texte copié") },
                             reagir = { emoji -> vm.reagir(l.m, c, emoji) { afficher(it) } },
                             afficherMessage = { afficher(it) },
@@ -696,7 +716,7 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
                             reponsesFil = if (filOuvert == null) reponsesFils[l.m.cle] ?: 0 else 0,
                             ouvrirFil = { filOuvert = l.m.cle },
                             traduire = { afficher("Traduction…"); portee.launch { Moteur.traduire(l.m)?.let { afficher("Échec : $it") } } },
-                            modifier = if (Moteur.modifiable(l.m, c)) ({ enModification = l.m; reponseA = null; brouillon = l.m.texte }) else null) } } }
+                            modifier = if (Moteur.modifiable(l.m, c)) ({ enModification = l.m; reponseA = null; brouillon = l.m.texte; allerALaSaisie() }) else null) } } }
                     }
                 }
                 if (historique.size < total) item(key = "plus") {
@@ -711,7 +731,7 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
                 val ctxAct = LocalContext.current
                 BarreActionsMessage(m, mesReactions[m.cle]?.emoji, c.source.teinte(),
                     reagir = { emoji -> messageActif = null; vm.reagir(m, c, emoji) { afficher(it) } },
-                    repondre = { messageActif = null; reponseA = m },
+                    repondre = { messageActif = null; reponseA = m; allerALaSaisie() },
                     transferer = { messageActif = null; selection = setOf(m.cle); modeSelection = true; transfert = true },
                     copier = { messageActif = null; copier(ctxAct, m.texteUtile); afficher("Texte copié") },
                     supprimer = { messageActif = null; aSupprimer = setOf(m.cle) },
@@ -1075,7 +1095,7 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
                                         // Collé, glissé-déposé ou venu du clavier (GIF, autocollants) : image ou fichier, aperçu,
                                         // envoyé seulement sur « Envoyer »
                                         onTextLayout = { r -> if (r.lineCount >= 2 && brouillon.isNotEmpty()) iconesDessous = true },
-                                        modifier = Modifier.weight(1f)
+                                        modifier = Modifier.weight(1f).focusRequester(focusSaisie)
                                             .padding(top = if (dessous) 12.dp else 13.dp, bottom = if (dessous) 2.dp else 13.dp).contentReceiver { contenu ->
                                             val clip = contenu.clipEntry.clipData
                                             val uri = (0 until clip.itemCount).firstNotNullOfOrNull { clip.getItemAt(it).uri }
@@ -1278,6 +1298,7 @@ private fun Bulle(
     lecteurs: List<String> = emptyList(),
     vu: Boolean = false,
     activer: () -> Unit = {},
+    toucher: () -> Unit = {},
     forcerMenu: Boolean = false,
     menuOuvert: () -> Unit = {},
     reactions: List<Reaction>, maReaction: MaReaction?,
@@ -1361,7 +1382,7 @@ private fun Bulle(
                 .background(if (sansBulle) Color.Transparent else if (moi) st.bulleMoi ?: c.source.teinte() else st.bulleAutre ?: MaterialTheme.colorScheme.surfaceContainerHigh, forme)
                 .combinedClickable(onClick = {
                     if (modeSelection) basculer()
-                    else textes.liens.firstOrNull()?.let { ouvrirUrl(ctx, it.url) } ?: run { if (st.toucherOuvreMenu) menu = true }
+                    else textes.liens.firstOrNull()?.let { ouvrirUrl(ctx, it.url) } ?: run { if (st.toucherOuvreMenu) menu = true else toucher() }
                 }, onLongClick = { if (modeSelection) basculer() else if (st.barreActions) activer() else menu = true })
                 .padding(horizontal = if (st.plat) 0.dp else 12.dp, vertical = if (st.plat) 2.dp else 8.dp),
         ) {
