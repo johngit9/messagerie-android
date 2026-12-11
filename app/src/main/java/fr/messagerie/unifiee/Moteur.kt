@@ -485,6 +485,73 @@ object Moteur {
         versionTranscriptions.value++
     }
 
+    /** Vocaux en cours de transcription : clé → avancement (« 2/4 », « mise en forme »…). */
+    val transcriptionsEnCours = MutableStateFlow<Map<String, String>>(emptyMap())
+    /** Dernier échec par vocal (affiché sous le lecteur). */
+    val erreursTranscription = MutableStateFlow<Map<String, String>>(emptyMap())
+    /** Échecs automatiques par vocal : on n'insiste pas au-delà de 3 (sauf « Refaire » à la main). */
+    private val echecsAuto = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    /** File des vocaux à transcrire, traités un par un (la reconnaissance du téléphone n'en fait qu'un à la fois). */
+    private val fileTranscription = java.util.concurrent.LinkedBlockingDeque<Pair<Message, Conversation?>>()
+    @Volatile private var travailTranscription: Job? = null
+
+    private fun microAutorise() = ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    /**
+     * Transcription d'un vocal : à la main (« Transcrire », « Refaire » : en tête de file)
+     * ou automatique dès réception (réglage « Transcrire les vocaux dès réception »).
+     * Tout se fait sur le téléphone ; rien n'est envoyé au contact.
+     */
+    fun transcrire(m: Message, c: Conversation? = null, manuel: Boolean = true): Unit = synchronized(fileTranscription) {
+        if (m.type != "audio" || m.media == null || !Transcripteur.possible || !microAutorise()) return
+        if (m.cle in transcriptionsEnCours.value || fileTranscription.any { it.first.cle == m.cle }) return
+        if (!manuel && (transcriptions.containsKey(m.cle) || (echecsAuto[m.cle] ?: 0) >= 3)) return
+        if (manuel) { erreursTranscription.update { it - m.cle }; fileTranscription.addFirst(m to c) } else fileTranscription.addLast(m to c)
+        if (travailTranscription == null) travailTranscription = portee.launch {
+            while (true) {
+                val (msg, conv) = synchronized(fileTranscription) {
+                    fileTranscription.pollFirst() ?: run { travailTranscription = null; null }
+                } ?: break
+                transcriptionsEnCours.update { it + (msg.cle to "") }
+                try {
+                    val t = Transcripteur.transcrire(msg) { a -> transcriptionsEnCours.update { it + (msg.cle to a) } }
+                    if (t.isBlank()) throw IllegalStateException("aucune parole reconnue")
+                    noterTranscription(msg, t)
+                    erreursTranscription.update { it - msg.cle }
+                    echecsAuto.remove(msg.cle)
+                    // Notification déjà affichée : le texte du vocal remplace « message vocal », sans nouvelle sonnerie
+                    if (conv != null) runCatching { mettreAJourNotification(conv) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    echecsAuto.merge(msg.cle, 1, Int::plus)
+                    erreursTranscription.update { it + (msg.cle to ("Transcription impossible : " + (e.message ?: e.toString()))) }
+                } finally {
+                    transcriptionsEnCours.update { it - msg.cle }
+                }
+            }
+        }
+    }
+
+    /** Vocaux reçus récemment sans transcription : mis en file (réglage activé). */
+    private fun transcrireVocauxRecus(liste: List<Pair<Conversation, Message>>) {
+        if (!cfg.transcriptionAuto) return
+        liste.filter { (c, m) -> m.type == "audio" && !m.deMoi && !c.estStatuts && !transcriptions.containsKey(m.cle) }
+            .sortedBy { it.second.date }
+            .forEach { (c, m) -> transcrire(m, c, manuel = false) }
+    }
+
+    /** Refait la notification d'une conversation encore affichée (vocal transcrit entre-temps), en silence. */
+    private fun mettreAJourNotification(c: Conversation) {
+        if (auPremierPlan && c.cle == convOuverte) return
+        val actives = app.getSystemService(NotificationManager::class.java).activeNotifications
+        if (actives.none { it.id == c.cle.hashCode() }) return
+        val actuelle = _etat.value.conversations.firstOrNull { it.cle == c.cle } ?: c
+        val depuis = _etat.value.luJusqua(actuelle)
+        val nonLus = actuelle.messages.filter { !it.deMoi && it.date > depuis }
+        if (nonLus.isNotEmpty()) notifierMessages(actuelle, nonLus, discret = true)
+    }
+
     /** États modifiés pas encore écrits en base : une actualisation ne doit pas les effacer (sinon « lu » redevient « non lu »). */
     private val etatsEnAttente = java.util.concurrent.ConcurrentHashMap<String, EtatConv>()
 
@@ -1957,6 +2024,8 @@ object Moteur {
         val e = _etat.value
         val recents = e.conversations.flatMap { c -> c.messages.filter { !it.deMoi && it.date > maintenant - 6 * 3_600_000L }.map { c to it } }
         archive.definirCurseur("vu.cles", recents.map { it.second.cle }.takeLast(3000).joinToString("\n"))
+        // Vocaux reçus (6 dernières heures) : transcrits dès réception, sur le téléphone
+        runCatching { transcrireVocauxRecus(recents) }
         // Vos messages envoyés depuis une autre appli (téléphone, ordinateur) : la conversation est lue jusque-là, ici aussi
         e.conversations.forEach { c ->
             val monDernier = c.messages.lastOrNull { it.deMoi }?.date ?: return@forEach
@@ -2107,7 +2176,7 @@ object Moteur {
         return b.build()
     }
 
-    private fun notifierMessages(c: Conversation, msgs: List<Message>) {
+    private fun notifierMessages(c: Conversation, msgs: List<Message>, discret: Boolean = false) {
         if (c.estStatuts) return   // statuts WhatsApp : pas de notification, comme l'appli officielle
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
@@ -2132,7 +2201,7 @@ object Moteur {
             (actuelle.messages + msgs).filter { !it.deMoi && it.date > depuis }.distinctBy { it.cle }.sortedBy { it.date }
         }
         nonLus.takeLast(8).forEach { m ->
-            style.addMessage(if (cfg.notifApercu == 1) "Nouveau message" else m.texteUtile, m.date, if (c.estGroupe) membre(c, m.auteur) else contact)
+            style.addMessage(if (cfg.notifApercu == 1) "Nouveau message" else texteNotification(m), m.date, if (c.estGroupe) membre(c, m.auteur) else contact)
         }
         val n = NotificationCompat.Builder(app, canal)
             .setSmallIcon(R.drawable.ic_bulle)
@@ -2143,7 +2212,8 @@ object Moteur {
             // Chiffre sur l'icône (si le lanceur du téléphone l'affiche) : non-lus de la conversation
             .setNumber(_etat.value.conversations.firstOrNull { it.cle == c.cle }?.let { _etat.value.nombreNonLus(it) }?.coerceAtLeast(msgs.size) ?: msgs.size)
             .setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
-            .setSilent(cfg.enSilence(c.source))
+            .setSilent(discret || cfg.enSilence(c.source))
+            .setOnlyAlertOnce(discret)
             .setContentIntent(pi)
             .setAutoCancel(true)
             .setGroup("messages")
@@ -2157,6 +2227,10 @@ object Moteur {
     }
 
     private fun libelle(c: Conversation) = _etat.value.libelleSource(c)
+
+    /** Texte d'un message dans une notification : un vocal transcrit montre son texte. */
+    private fun texteNotification(m: Message): String =
+        if (m.type == "audio") transcriptionConnue(m)?.let { "🎤 « ${it.replace(Regex("\\s+"), " ")} »" } ?: m.texteUtile else m.texteUtile
 
     private fun notifierSiBesoin(c: Conversation) {
         val e = _etat.value

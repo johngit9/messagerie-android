@@ -1255,6 +1255,22 @@ private fun PageConfidentialite(version: Int) {
         lusSms = it; cfg.lusSmsGoogle = it
     }
     }
+    // Transcription des vocaux reçus, dès leur arrivée, avec la reconnaissance vocale du téléphone
+    if (fr.messagerie.unifiee.Transcripteur.possible) Section("Messages vocaux") {
+        var auto by remember(version) { mutableStateOf(cfg.transcriptionAuto) }
+        var refus by remember { mutableStateOf(false) }
+        val micro = rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { ok -> refus = !ok }
+        val ctx = LocalContext.current
+        Interrupteur("Transcrire les vocaux dès réception", auto,
+            "Chaque vocal reçu est mis en texte sur ce téléphone (reconnaissance vocale d'Android), sans appui ; la notification montre ce texte. " +
+                "Rien n'est envoyé au contact. Il faut l'accès au micro (seul le vocal reçu est écouté, jamais le micro).") {
+            auto = it; cfg.transcriptionAuto = it
+            if (it && androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.RECORD_AUDIO) !=
+                android.content.pm.PackageManager.PERMISSION_GRANTED) micro.launch(android.Manifest.permission.RECORD_AUDIO)
+        }
+        if (refus) Text("Sans l'accès au micro, Android refuse la reconnaissance vocale : autorisez-le dans les réglages de l'appli.",
+            fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+    }
     // Statut de présence choisi par vous
     Section("Anti-spam", aide = "Les messages suspects d'expéditeurs inconnus (faux colis, banque, amende, liens douteux) vont dans " +
         "la vue « Spam » de la liste, sans notification. Tout est calculé sur ce téléphone : rien n'est signalé aux messageries.") {
