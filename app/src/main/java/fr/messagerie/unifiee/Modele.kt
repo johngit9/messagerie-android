@@ -171,3 +171,6 @@ data class Reaction(val cle: String, val cible: String, val conv: String, val em
 
 /** Votre réaction choisie dans l'appli. `idEnvoi` : identifiant Matrix si elle a été transmise au contact. */
 data class MaReaction(val cible: String, val conv: String, val emoji: String, val salon: String?, val idEnvoi: String?)
+
+/** Accusé de lecture d'un contact (reçu, jamais envoyé) : qui, jusqu'où (événement Matrix si connu) et quand. */
+data class Lecteur(val id: String, val nom: String, val ts: Long, val evenement: String = "")

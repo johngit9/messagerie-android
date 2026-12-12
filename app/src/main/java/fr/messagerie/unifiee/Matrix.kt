@@ -402,6 +402,8 @@ class SyncPont(
     val lectures = HashMap<String, Long>()
     /** Jusqu'où vos contacts ont lu (accusés de lecture reçus, jamais envoyés) : conversation → date. */
     val lusParContacts = HashMap<String, Long>()
+    /** Accusés de chaque contact (pastilles « lu par » sous les messages) : conversation → (identifiant → lecteur). */
+    val lecteursContacts = HashMap<String, HashMap<String, Lecteur>>()
     /** Remise au contact (« distribué ») : statut de la passerelle avec delivered_to_users, par conversation. */
     val recusParContacts = HashMap<String, Long>()
     /** Dernière mention de vous (date du message) par conversation. */
@@ -433,7 +435,7 @@ class SyncPont(
                 if (autres[pont.curseur]?.contains(id) != true) cache.remove(pont.curseur)
                 continue
             }
-            noterLectures(r, cle(id), moi)
+            noterLectures(r, cle(id), moi, info)
             val tl = r.optJSONObject("timeline")
             total += enregistrer(tl?.optJSONArray("events")?.objets() ?: emptyList(), cle(id), info, moi).second
             if (tl?.optBoolean("limited") == true) {
@@ -530,7 +532,7 @@ class SyncPont(
             val r = salonsDepart.getJSONObject(id)
             val etats = r.optJSONObject("state")?.optJSONArray("events")?.objets() ?: emptyList()
             if (etats.any { it.optJSONObject("content")?.optJSONObject("protocol")?.optString("id") == "gmessages-rcs" }) enRcs.add(cle(id))
-            noterLectures(r, cle(id), moi)
+            noterLectures(r, cle(id), moi, infos[id])
         }
 
         // Remontée de l'historique, 6 conversations à la fois.
@@ -572,7 +574,7 @@ class SyncPont(
         exp == m.utilisateur || exp == moi || (pont == Pont.SMS && exp.startsWith(pont.prefixe) && membres[exp] == null)
 
     /** Accusés de lecture posés par VOUS depuis un autre appareil. */
-    private fun noterLectures(salon: JSONObject, conv: String, moi: String?) {
+    private fun noterLectures(salon: JSONObject, conv: String, moi: String?, info: InfoSalon? = null) {
         for (e in salon.optJSONObject("ephemeral")?.optJSONArray("events")?.objets() ?: emptyList()) {
             if (e.optString("type") != "m.receipt") continue
             val contenu = e.optJSONObject("content") ?: continue
@@ -585,6 +587,14 @@ class SyncPont(
                         if (u != m.utilisateur && u != moi) {
                             // Accusé d'un contact (« lu » sur vos messages) ; le robot de la passerelle est ignoré
                             if (t == "m.read" && !u.contains("bot:") && ts > (lusParContacts[conv] ?: 0)) lusParContacts[conv] = ts
+                            // Qui a lu jusqu'où (membre connu du salon, hors robot et hors vous)
+                            if (t == "m.read" && !u.contains("bot:") && info != null && !estMoi(u, info.membres, moi)) {
+                                val nom = info.membres[u]?.replace(" (WA)", "")?.trim()?.takeIf { it.isNotEmpty() && !it.startsWith("@") }
+                                if (nom != null) {
+                                    val l = lecteursContacts.getOrPut(conv) { HashMap() }
+                                    if (ts > (l[u]?.ts ?: 0)) l[u] = Lecteur(u, nom, ts, ev)
+                                }
+                            }
                             continue
                         }
                         if (ts > (lectures[conv] ?: 0)) lectures[conv] = ts

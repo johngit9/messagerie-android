@@ -389,6 +389,7 @@ object Moteur {
                 val avant = archive.curseur("luPar.$conv")?.toLongOrNull() ?: 0
                 if (ts > avant) archive.definirCurseur("luPar.$conv", ts.toString())
             }
+            runCatching { fusionnerLecteurs(s.lecteursContacts) }
             for ((conv, ts) in s.recusParContacts) {
                 val avant = archive.curseur("recuPar.$conv")?.toLongOrNull() ?: 0
                 if (ts > avant) archive.definirCurseur("recuPar.$conv", ts.toString())
@@ -435,6 +436,7 @@ object Moteur {
         val stats = archive.statistiques()
         val sources = e.sources.mapValues { (s, st) -> if (st is EtatSource.Ok) EtatSource.Ok(stats[s]?.first ?: 0) else st }
         verifierSpamIA(convsArchive, risques)
+        chargerLecteurs()
         _etat.update { it.copy(conversations = convs, statistiques = stats, sources = sources, risques = risques,
             etats = etatsActuels(), syntheses = archive.syntheses(),
             lusParContacts = archive.curseurs("luPar.").mapNotNull { (k, v) -> v.toLongOrNull()?.let { k to it } }.toMap(),
@@ -667,9 +669,40 @@ object Moteur {
         portee.launch(Dispatchers.IO) { runCatching { Relais(cfg).luPublic(c.jid, eid) } }
     }
 
-    private val _lecteursElement = MutableStateFlow<Map<String, List<Pair<String, Long>>>>(emptyMap())
-    /** Element : lecteurs de chaque salon (nom, moment de lecture), pour les pastilles sous les messages. */
-    val lecteursElement: StateFlow<Map<String, List<Pair<String, Long>>>> = _lecteursElement
+    private val _lecteurs = MutableStateFlow<Map<String, List<Lecteur>>>(emptyMap())
+    /**
+     * Qui a lu jusqu'où, par conversation (accusés de lecture des contacts, reçus seulement : rien n'est envoyé).
+     * Passerelles : accusés m.read des /sync, gardés dans l'archive ; Element : GET /accuses du relais.
+     */
+    val lecteurs: StateFlow<Map<String, List<Lecteur>>> = _lecteurs
+    @Volatile private var lecteursCharges = false
+
+    private fun lecteursDepuisJson(v: String): List<Lecteur> = runCatching {
+        val o = org.json.JSONObject(v)
+        o.keys().asSequence().mapNotNull { id -> o.optJSONObject(id)?.let { Lecteur(id, it.optString("n"), it.optLong("t"), it.optString("e")) } }
+            .filter { it.nom.isNotEmpty() && it.ts > 0 }.toList()
+    }.getOrDefault(emptyList())
+
+    private fun chargerLecteurs() {
+        if (lecteursCharges) return
+        lecteursCharges = true
+        val lus = archive.curseurs("lecteurs.").mapValues { (_, v) -> lecteursDepuisJson(v) }
+        _lecteurs.update { lus + it }
+    }
+
+    /** Fusionne les accusés reçus d'une passerelle (le plus récent par contact) et les garde dans l'archive. */
+    private fun fusionnerLecteurs(nouveaux: Map<String, Map<String, Lecteur>>) {
+        chargerLecteurs()
+        for ((conv, recus) in nouveaux) {
+            if (recus.isEmpty()) continue
+            val tous = _lecteurs.value[conv].orEmpty().associateBy { it.id }.toMutableMap()
+            for ((id, l) in recus) if (l.ts > (tous[id]?.ts ?: 0)) tous[id] = l
+            val json = org.json.JSONObject()
+            for (l in tous.values) json.put(l.id, org.json.JSONObject().put("n", l.nom).put("t", l.ts).put("e", l.evenement))
+            archive.definirCurseur("lecteurs.$conv", json.toString())
+            _lecteurs.update { it + (conv to tous.values.toList()) }
+        }
+    }
 
     /** Element : qui a lu vos messages (✓✓ bleu). Discussion : le contact ; groupe : quand tous ont lu. Lecture seule. */
     fun actualiserAccusesElement(c: Conversation) {
@@ -677,7 +710,7 @@ object Moteur {
         portee.launch(Dispatchers.IO) {
             val lecteurs = runCatching { Relais(cfg).accuses(c.jid) }.getOrNull()?.filter { it.first != cfg.matrixUtilisateur } ?: return@launch
             // Pour les pastilles des lecteurs (style Element) : nom lisible et moment de lecture de chacun
-            _lecteursElement.update { it + (c.cle to lecteurs.map { (id, t) -> nomReaction(id) to t }) }
+            _lecteurs.update { it + (c.cle to lecteurs.map { (id, t) -> Lecteur(id, nomReaction(id), t) }) }
             if (lecteurs.isEmpty()) return@launch
             val ts = if (c.estGroupe) lecteurs.minOf { it.second } else lecteurs.maxOf { it.second }
             val avant = archive.curseur("luPar.${c.cle}")?.toLongOrNull() ?: 0

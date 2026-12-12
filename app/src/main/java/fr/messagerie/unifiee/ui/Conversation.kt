@@ -467,11 +467,16 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
 
     // Style de l'appli d'origine (Réglages > Apparence > Style des conversations)
     val st = styleConv(c.source)
-    // Element : pastilles des lecteurs sous le dernier message que chacun a lu
-    val lecteursSalon = Moteur.lecteursElement.collectAsState().value[c.cle].orEmpty()
-    val lecteursParMessage = remember(historique, lecteursSalon, st.lecteurs) {
-        if (!st.lecteurs) emptyMap() else lecteursSalon.mapNotNull { (nom, t) -> historique.lastOrNull { it.date <= t }?.let { it.cle to nom } }
-            .groupBy({ it.first }, { it.second })
+    // Qui a lu : pastilles des lecteurs sous le dernier message que chacun a lu (style Element).
+    // Groupes : toutes les messageries dont la passerelle transmet les accusés ; discussions à deux : style Element.
+    val lecteursSalon = Moteur.lecteurs.collectAsState().value[c.cle].orEmpty()
+    val lecteursParMessage = remember(historique, lecteursSalon, st.lecteurs, c.estGroupe) {
+        if (!(st.lecteurs || c.estGroupe) || c.source == Source.TEAMS) emptyMap()
+        else lecteursSalon.mapNotNull { l ->
+            val cible = historique.lastOrNull { l.evenement.isNotEmpty() && it.cle == "${c.source.id}:${l.evenement}" }
+                ?: historique.lastOrNull { it.date <= l.ts }
+            cible?.let { it.cle to l }
+        }.groupBy({ it.first }, { it.second }).mapValues { (_, v) -> v.sortedByDescending { it.ts } }
     }
     // LinkedIn : « Vu » sous votre dernier message lu par le contact
     val luContact = e.lusParContacts[c.cle] ?: 0L
@@ -1263,7 +1268,7 @@ private fun couleurAuteur(nom: String) = Color(COULEURS_AUTEURS[Math.floorMod(no
 private fun PastilleAuteur(nom: String, taille: androidx.compose.ui.unit.Dp = 30.dp) {
     val initiale = nom.trim().firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString() ?: "?"
     Box(Modifier.size(taille).background(couleurAuteur(nom), CircleShape), contentAlignment = Alignment.Center) {
-        Text(initiale, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text(initiale, color = Color.White, fontSize = if (taille < 24.dp) 10.sp else 13.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -1275,7 +1280,7 @@ private val emojisRapides = listOf("👍", "❤️", "😂", "😮", "😢", "�
 private fun Bulle(
     m: Message, c: Conversation, afficherAuteur: Boolean, dernier: Boolean = true,
     st: StyleConv = StyleConv(),
-    lecteurs: List<String> = emptyList(),
+    lecteurs: List<fr.messagerie.unifiee.Lecteur> = emptyList(),
     vu: Boolean = false,
     activer: () -> Unit = {},
     forcerMenu: Boolean = false,
@@ -1300,6 +1305,7 @@ private fun Bulle(
 ) {
     val ctx = LocalContext.current
     var menu by remember { mutableStateOf(false) }
+    var voirLecteurs by remember { mutableStateOf(false) }
     // « Plus » de la barre d'actions du bas (Signal) : ouvre le menu complet du message
     LaunchedEffect(forcerMenu) { if (forcerMenu) { menu = true; menuOuvert() } }
     val moi = m.deMoi
@@ -1480,11 +1486,13 @@ private fun Bulle(
                 }
             }
         }
-        // Lecteurs (Element) : petites pastilles à droite
+        // Lecteurs : petites pastilles à droite ; un appui montre la liste avec l'heure de lecture
         if (lecteurs.isNotEmpty()) Row(Modifier.align(Alignment.End).padding(top = 2.dp, end = 4.dp)
-            .semantics { contentDescription = "Lu par " + lecteurs.joinToString(", ") }, verticalAlignment = Alignment.CenterVertically) {
-            lecteurs.take(3).forEachIndexed { i, n ->
-                Box(Modifier.offset(x = (-4 * i).dp).border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape)) { PastilleAuteur(n, 16.dp) }
+            .clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Voir qui a lu") { voirLecteurs = true }
+            .heightIn(min = 24.dp).padding(horizontal = 4.dp)
+            .semantics { contentDescription = "Lu par " + lecteurs.joinToString(", ") { it.nom } }, verticalAlignment = Alignment.CenterVertically) {
+            lecteurs.take(3).forEachIndexed { i, l ->
+                Box(Modifier.offset(x = (-4 * i).dp).border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape)) { PastilleAuteur(l.nom, 18.dp) }
             }
             if (lecteurs.size > 3) Text("+${lecteurs.size - 3}", fontSize = 11.sp, color = st.heure ?: MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -1495,6 +1503,7 @@ private fun Bulle(
         }
     }
     }
+    if (voirLecteurs) FeuilleLecteurs(lecteurs) { voirLecteurs = false }
     if (menu) FeuilleMessage(m, c, monEmoji, fermer = { menu = false },
         reagir = { menu = false; reagir(it) }, repondre = { menu = false; repondre() }, copier = { menu = false; copier(ctx) },
         selectionner = { menu = false; basculer() }, supprimer = { menu = false; supprimer() },
@@ -2200,6 +2209,29 @@ private fun BarreActionsMessage(m: Message, monEmoji: String?, teinte: Color, re
                 ActionSelection(Icons.Outlined.ContentCopy, "Copier", m.texteUtile.isNotEmpty()) { copier() }
                 ActionSelection(Icons.Outlined.DeleteOutline, "Supprimer", true) { supprimer() }
                 ActionSelection(Icons.Outlined.MoreHoriz, "Plus", true) { plus() }
+            }
+        }
+    }
+}
+
+/** Liste des lecteurs d'un message (accusés reçus des contacts), du plus récent au plus ancien, avec l'heure. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FeuilleLecteurs(lecteurs: List<fr.messagerie.unifiee.Lecteur>, fermer: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = fermer) {
+        Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+            Text(if (lecteurs.size > 1) "Lu par ${lecteurs.size} personnes" else "Lu par",
+                fontWeight = FontWeight.SemiBold, fontSize = 17.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+            LazyColumn(Modifier.heightIn(max = 480.dp)) {
+                items(lecteurs, key = { it.id }) { l ->
+                    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                        PastilleAuteur(l.nom, 34.dp)
+                        Spacer(Modifier.width(12.dp))
+                        Text(l.nom, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Text(dateCourte(l.ts),
+                            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
             }
         }
     }
