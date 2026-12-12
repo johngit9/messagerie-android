@@ -403,7 +403,7 @@ class SyncPont(
     /** Jusqu'où vos contacts ont lu (accusés de lecture reçus, jamais envoyés) : conversation → date. */
     val lusParContacts = HashMap<String, Long>()
     /** Accusés de chaque contact (pastilles « lu par » sous les messages) : conversation → (identifiant → lecteur). */
-    val lecteursContacts = HashMap<String, HashMap<String, Lecteur>>()
+    val lecteursContacts = HashMap<String, HashMap<String, LuPar>>()
     /** Remise au contact (« distribué ») : statut de la passerelle avec delivered_to_users, par conversation. */
     val recusParContacts = HashMap<String, Long>()
     /** Dernière mention de vous (date du message) par conversation. */
@@ -592,7 +592,7 @@ class SyncPont(
                                 val nom = info.membres[u]?.replace(" (WA)", "")?.trim()?.takeIf { it.isNotEmpty() && !it.startsWith("@") }
                                 if (nom != null) {
                                     val l = lecteursContacts.getOrPut(conv) { HashMap() }
-                                    if (ts > (l[u]?.ts ?: 0)) l[u] = Lecteur(u, nom, ts, ev)
+                                    if (ts > (l[u]?.ts ?: 0)) l[u] = LuPar(u, nom, ts, ev)
                                 }
                             }
                             continue

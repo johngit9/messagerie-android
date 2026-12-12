@@ -669,17 +669,17 @@ object Moteur {
         portee.launch(Dispatchers.IO) { runCatching { Relais(cfg).luPublic(c.jid, eid) } }
     }
 
-    private val _lecteurs = MutableStateFlow<Map<String, List<Lecteur>>>(emptyMap())
+    private val _lecteurs = MutableStateFlow<Map<String, List<LuPar>>>(emptyMap())
     /**
      * Qui a lu jusqu'où, par conversation (accusés de lecture des contacts, reçus seulement : rien n'est envoyé).
      * Passerelles : accusés m.read des /sync, gardés dans l'archive ; Element : GET /accuses du relais.
      */
-    val lecteurs: StateFlow<Map<String, List<Lecteur>>> = _lecteurs
+    val lecteurs: StateFlow<Map<String, List<LuPar>>> = _lecteurs
     @Volatile private var lecteursCharges = false
 
-    private fun lecteursDepuisJson(v: String): List<Lecteur> = runCatching {
+    private fun lecteursDepuisJson(v: String): List<LuPar> = runCatching {
         val o = org.json.JSONObject(v)
-        o.keys().asSequence().mapNotNull { id -> o.optJSONObject(id)?.let { Lecteur(id, it.optString("n"), it.optLong("t"), it.optString("e")) } }
+        o.keys().asSequence().mapNotNull { id -> o.optJSONObject(id)?.let { LuPar(id, it.optString("n"), it.optLong("t"), it.optString("e")) } }
             .filter { it.nom.isNotEmpty() && it.ts > 0 }.toList()
     }.getOrDefault(emptyList())
 
@@ -691,7 +691,7 @@ object Moteur {
     }
 
     /** Fusionne les accusés reçus d'une passerelle (le plus récent par contact) et les garde dans l'archive. */
-    private fun fusionnerLecteurs(nouveaux: Map<String, Map<String, Lecteur>>) {
+    private fun fusionnerLecteurs(nouveaux: Map<String, Map<String, LuPar>>) {
         chargerLecteurs()
         for ((conv, recus) in nouveaux) {
             if (recus.isEmpty()) continue
@@ -710,7 +710,7 @@ object Moteur {
         portee.launch(Dispatchers.IO) {
             val lecteurs = runCatching { Relais(cfg).accuses(c.jid) }.getOrNull()?.filter { it.first != cfg.matrixUtilisateur } ?: return@launch
             // Pour les pastilles des lecteurs (style Element) : nom lisible et moment de lecture de chacun
-            _lecteurs.update { it + (c.cle to lecteurs.map { (id, t) -> Lecteur(id, nomReaction(id), t) }) }
+            _lecteurs.update { it + (c.cle to lecteurs.map { (id, t) -> LuPar(id, nomReaction(id), t) }) }
             if (lecteurs.isEmpty()) return@launch
             val ts = if (c.estGroupe) lecteurs.minOf { it.second } else lecteurs.maxOf { it.second }
             val avant = archive.curseur("luPar.${c.cle}")?.toLongOrNull() ?: 0

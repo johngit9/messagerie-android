@@ -1280,7 +1280,7 @@ private val emojisRapides = listOf("👍", "❤️", "😂", "😮", "😢", "�
 private fun Bulle(
     m: Message, c: Conversation, afficherAuteur: Boolean, dernier: Boolean = true,
     st: StyleConv = StyleConv(),
-    lecteurs: List<fr.messagerie.unifiee.Lecteur> = emptyList(),
+    lecteurs: List<fr.messagerie.unifiee.LuPar> = emptyList(),
     vu: Boolean = false,
     activer: () -> Unit = {},
     forcerMenu: Boolean = false,
@@ -2217,7 +2217,7 @@ private fun BarreActionsMessage(m: Message, monEmoji: String?, teinte: Color, re
 /** Liste des lecteurs d'un message (accusés reçus des contacts), du plus récent au plus ancien, avec l'heure. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FeuilleLecteurs(lecteurs: List<fr.messagerie.unifiee.Lecteur>, fermer: () -> Unit) {
+private fun FeuilleLecteurs(lecteurs: List<fr.messagerie.unifiee.LuPar>, fermer: () -> Unit) {
     ModalBottomSheet(onDismissRequest = fermer) {
         Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
             Text(if (lecteurs.size > 1) "Lu par ${lecteurs.size} personnes" else "Lu par",
