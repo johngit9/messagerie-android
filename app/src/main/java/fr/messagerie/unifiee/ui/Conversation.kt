@@ -134,6 +134,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontStyle
@@ -467,6 +468,7 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
 
     // Style de l'appli d'origine (Réglages > Apparence > Style des conversations)
     val st = styleConv(c.source)
+    val fondEnTete = st.enTete ?: MaterialTheme.colorScheme.surfaceContainerLow
     // Element : pastilles des lecteurs sous le dernier message que chacun a lu
     val lecteursSalon = Moteur.lecteursElement.collectAsState().value[c.cle].orEmpty()
     val lecteursParMessage = remember(historique, lecteursSalon, st.lecteurs) {
@@ -526,11 +528,11 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
                                 ecrivent.size == 2 -> "${ecrivent[0]} et ${ecrivent[1]} écrivent…"
                                 else -> "${ecrivent.size} personnes écrivent…"
                             },
-                            style = MaterialTheme.typography.labelMedium, color = st.enTeteTexte?.copy(alpha = 0.8f) ?: c.source.teinte(), fontStyle = FontStyle.Italic,
+                            style = MaterialTheme.typography.labelMedium, color = (st.enTeteTexte?.copy(alpha = 0.85f) ?: c.source.teinte()).lisibleSur(fondEnTete), fontStyle = FontStyle.Italic,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                         else Text(e.libelleSource(c) + (if (c.estGroupe) " · groupe" else "") +
                             when (fr.messagerie.unifiee.Presences.etat.collectAsState().value[c.cle]) { "online" -> " · en ligne"; "unavailable" -> " · absent"; else -> "" },
-                            style = MaterialTheme.typography.labelMedium, color = st.enTeteTexte?.copy(alpha = 0.75f) ?: c.source.teinte())
+                            style = MaterialTheme.typography.labelMedium, color = (st.enTeteTexte?.copy(alpha = 0.85f) ?: c.source.teinte()).lisibleSur(fondEnTete))
                     }
                     }
                 },
@@ -647,11 +649,14 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
                 items(lignes.asReversed(), key = { it.cle }) { l ->
                     when (l) {
                         is Ligne.Jour -> if (st.puceJour != null) Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                            Text(jourComplet(l.date), fontSize = 12.5.sp, color = st.puceJourTexte ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                            Text(jourComplet(l.date), fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                                color = (st.puceJourTexte ?: MaterialTheme.colorScheme.onSurfaceVariant)
+                                    .lisibleSur(st.puceJour.compositeOver(st.fond ?: st.degrade?.get(1) ?: MaterialTheme.colorScheme.background)),
                                 modifier = Modifier.background(st.puceJour, RoundedCornerShape(8.dp)).padding(horizontal = 12.dp, vertical = 5.dp))
-                        } else Text(jourComplet(l.date), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        } else Text(jourComplet(l.date), fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.lisibleSur(st.fond ?: MaterialTheme.colorScheme.background),
                             modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                        is Ligne.NonLus -> Text("— Nouveaux messages —", fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                        is Ligne.NonLus -> Text("— Nouveaux messages —", fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                         is Ligne.Msg -> androidx.compose.runtime.CompositionLocalProvider(LocalContactConnu provides contactConnu) { Row(Modifier.fillMaxWidth().background(
                             when {
@@ -1335,13 +1340,15 @@ private fun Bulle(
             }
         },
         horizontalAlignment = if (moi && !st.plat) Alignment.End else Alignment.Start) {
+        // Fond derrière les messages et fond de la bulle : servent à garantir un contraste lisible (WCAG AA)
+        val fondConv = st.fond ?: st.degrade?.get(1) ?: MaterialTheme.colorScheme.background
         if ((c.estGroupe || c.estStatuts) && !moi && afficherAuteur && !st.plat && !st.cartes) {
-            Text(m.auteur, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = couleurAuteur(m.auteur), modifier = Modifier.padding(start = 12.dp, bottom = 3.dp))
+            Text(m.auteur, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = couleurAuteur(m.auteur).lisibleSur(fondConv), modifier = Modifier.padding(start = 12.dp, bottom = 3.dp))
         }
         // Fil plat (LinkedIn) : nom et heure en tête du bloc
         if (st.plat && afficherAuteur) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 2.dp)) {
             Text(if (moi) "Vous" else m.auteur, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = st.texteAutre ?: MaterialTheme.colorScheme.onSurface)
-            Text(" · " + heure(m.date), fontSize = 12.5.sp, color = st.heure ?: MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(" · " + heure(m.date), fontSize = 13.sp, color = (st.heure ?: MaterialTheme.colorScheme.onSurfaceVariant).lisibleSur(fondConv))
         }
         // Bloc de messages : coins resserrés du côté de l'expéditeur entre deux bulles du même bloc
         val r = st.rayon.dp
@@ -1355,22 +1362,26 @@ private fun Bulle(
         // Texte affiché et liens (Markdown [texte](adresse), HTML <a href>, adresses écrites en clair)
         val textes = remember(m.texte, m.html) { analyserTexte(m.texte, m.html) }
         val sansBulle = m.type == "autocollant" || st.plat
+        val fondBulle = if (sansBulle) fondConv else if (moi) st.bulleMoi ?: c.source.teinte().pourTexteBlanc()
+            else st.bulleAutre ?: MaterialTheme.colorScheme.surfaceContainerHigh
         Column(
             (if (st.plat) Modifier.fillMaxWidth() else Modifier.widthIn(max = 300.dp))
                 .then(if (st.ombre && !sansBulle) Modifier.shadow(1.dp, forme) else Modifier)
-                .background(if (sansBulle) Color.Transparent else if (moi) st.bulleMoi ?: c.source.teinte() else st.bulleAutre ?: MaterialTheme.colorScheme.surfaceContainerHigh, forme)
+                .background(if (sansBulle) Color.Transparent else fondBulle, forme)
                 .combinedClickable(onClick = {
                     if (modeSelection) basculer()
                     else textes.liens.firstOrNull()?.let { ouvrirUrl(ctx, it.url) } ?: run { if (st.toucherOuvreMenu) menu = true }
                 }, onLongClick = { if (modeSelection) basculer() else if (st.barreActions) activer() else menu = true })
                 .padding(horizontal = if (st.plat) 0.dp else 12.dp, vertical = if (st.plat) 2.dp else 8.dp),
         ) {
-            val couleur = if (m.type == "autocollant") MaterialTheme.colorScheme.onSurface
-                else if (moi) st.texteMoi ?: Color.White else st.texteAutre ?: MaterialTheme.colorScheme.onSurface
+            val couleur = (if (m.type == "autocollant") MaterialTheme.colorScheme.onSurface
+                else if (moi) st.texteMoi ?: Color.White else st.texteAutre ?: MaterialTheme.colorScheme.onSurface).lisibleSur(fondBulle)
+            // Heure, « modifié », accusés : texte secondaire, mais toujours au moins AA sur la bulle
+            val secondaire = (st.heure ?: couleur.copy(alpha = 0.78f)).lisibleSur(fondBulle)
             // Cartes (Teams) : nom et heure en haut de la carte des autres
             if (st.cartes && !moi && afficherAuteur) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 3.dp)) {
-                Text(m.auteur, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = couleur)
-                Text("  " + heure(m.date), fontSize = 12.sp, color = st.heure ?: couleur.copy(alpha = 0.7f))
+                Text(m.auteur, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = couleur)
+                Text("  " + heure(m.date), fontSize = 12.5.sp, color = secondaire)
             }
             // Photos, vidéos, fichiers, positions : leur toucher ouvre le média ; l'appui long ouvre le menu (réagir, répondre…)
             val appuiLong = { if (modeSelection) basculer() else menu = true }
@@ -1387,7 +1398,7 @@ private fun Bulle(
                 "video" -> VideoMessage(m, couleur, afficherMessage, appuiLong)
                 "fichier" -> FichierMessage(m, couleur, afficherMessage, appuiLong)
                 else -> {
-                    Text(texteAvecLiens(textes, couleur, ctx), color = couleur)
+                    Text(texteAvecLiens(textes, couleur, ctx), color = couleur, style = styleMessage())
                     // Aperçu du premier lien (titre, description, image de la page)
                     // Contact connu : aperçu chargé tout de suite ; inconnu : domaine bien visible, aperçu seulement à la demande
                     textes.liens.firstOrNull { it.url.startsWith("http", ignoreCase = true) }?.let { ApercuLien(it.url, moi, couleur, LocalContactConnu.current) }
@@ -1395,9 +1406,9 @@ private fun Bulle(
                     Moteur.traductions.collectAsState().value[m.cle]?.let { tr ->
                         val (texteTraduit, langue) = tr.substringBefore('\u0000') to tr.substringAfter('\u0000', "")
                         HorizontalDivider(Modifier.padding(vertical = 6.dp), color = couleur.copy(alpha = 0.25f))
-                        Text("🌐 Traduit" + (if (langue.isNotEmpty()) (if (langue.first().lowercaseChar() in "aeiouyhéè") " de l'" else " du ") + langue.lowercase() else "") + " · masquer", fontSize = 11.sp,
-                            color = couleur.copy(alpha = 0.7f), modifier = Modifier.clickable { Moteur.oublierTraduction(m) })
-                        Text(texteTraduit, color = couleur, fontStyle = FontStyle.Italic)
+                        Text("🌐 Traduit" + (if (langue.isNotEmpty()) (if (langue.first().lowercaseChar() in "aeiouyhéè") " de l'" else " du ") + langue.lowercase() else "") + " · masquer", fontSize = 12.sp,
+                            color = secondaire, modifier = Modifier.clickable { Moteur.oublierTraduction(m) })
+                        Text(texteTraduit, color = couleur, fontStyle = FontStyle.Italic, style = styleMessage())
                     }
                 }
             }
@@ -1406,25 +1417,25 @@ private fun Bulle(
             val heureDans = !st.heureSous && !st.plat && !(st.cartes && !moi && afficherAuteur)
             val accuseDans = moi && c.source != Source.TEAMS && !st.heureSous && st.accuses != Accuses.AUCUN
             if (favori || m.modifie || heureDans || accuseDans) Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically) {
-                if (favori) { Icon(Icons.Outlined.Star, "Favori", tint = couleur.copy(alpha = 0.8f), modifier = Modifier.size(12.dp)); Spacer(Modifier.width(3.dp)) }
-                if (m.modifie) { Text("modifié" + if (heureDans) " · " else "", fontSize = 10.sp, fontStyle = FontStyle.Italic, color = st.heure ?: couleur.copy(alpha = 0.7f)) }
-                if (heureDans) Text(heure(m.date), fontSize = 10.sp, color = st.heure ?: couleur.copy(alpha = 0.7f))
+                if (favori) { Icon(Icons.Outlined.Star, "Favori", tint = secondaire, modifier = Modifier.size(13.dp)); Spacer(Modifier.width(3.dp)) }
+                if (m.modifie) { Text("modifié" + if (heureDans) " · " else "", fontSize = 11.5.sp, fontStyle = FontStyle.Italic, color = secondaire) }
+                if (heureDans) Text(heure(m.date), fontSize = 12.sp, color = secondaire)
                 // Statut de vos messages : ✓ envoyé, ✓✓ gris distribué, ✓✓ en couleur lu (si la messagerie le transmet)
-                if (accuseDans) { Spacer(Modifier.width(3.dp)); Accuse(st, lu, recu, st.heure ?: couleur.copy(alpha = 0.7f)) }
+                if (accuseDans) { Spacer(Modifier.width(3.dp)); Accuse(st, lu, recu, secondaire, st.luCouleur.lisibleSur(fondBulle, 3f)) }
             }
         }
         // Heure et accusé sous la bulle, en fin de bloc (Signal, SMS)
         if (st.heureSous && dernier) Row(Modifier.padding(top = 2.dp, start = 8.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            val gris = st.heure ?: MaterialTheme.colorScheme.onSurfaceVariant
+            val gris = (st.heure ?: MaterialTheme.colorScheme.onSurfaceVariant).lisibleSur(fondConv)
             val lu = luParContact >= m.date && luParContact > 0
             val recu = lu || (recuParContact >= m.date && recuParContact > 0)
-            if (moi && st.accuses == Accuses.TEXTE) Text((if (lu) "Lu" else if (recu) "Distribué" else "Envoyé") + " · ", fontSize = 11.5.sp, color = gris)
-            Text(heure(m.date), fontSize = 11.5.sp, color = gris)
-            if (moi && st.accuses == Accuses.CERCLES) { Spacer(Modifier.width(4.dp)); Accuse(st, lu, recu, gris) }
+            if (moi && st.accuses == Accuses.TEXTE) Text((if (lu) "Lu" else if (recu) "Distribué" else "Envoyé") + " · ", fontSize = 12.5.sp, color = gris)
+            Text(heure(m.date), fontSize = 12.5.sp, color = gris)
+            if (moi && st.accuses == Accuses.CERCLES) { Spacer(Modifier.width(4.dp)); Accuse(st, lu, recu, gris, st.luCouleur.lisibleSur(fondConv, 3f)) }
         }
         // Fil de discussion : nombre de réponses, ouvert au toucher
         if (reponsesFil > 0) Text("💬 $reponsesFil réponse" + (if (reponsesFil > 1) "s" else "") + " dans le fil ›", fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold, color = c.source.teinte(),
+            fontWeight = FontWeight.SemiBold, color = c.source.teinte().lisibleSur(fondConv),
             modifier = Modifier.padding(top = 2.dp, start = 6.dp, end = 6.dp).clip(RoundedCornerShape(10.dp))
                 .clickable { ouvrirFil() }.padding(horizontal = 8.dp, vertical = 4.dp))
         // Réactions sous la bulle
@@ -1486,11 +1497,11 @@ private fun Bulle(
             lecteurs.take(3).forEachIndexed { i, n ->
                 Box(Modifier.offset(x = (-4 * i).dp).border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape)) { PastilleAuteur(n, 16.dp) }
             }
-            if (lecteurs.size > 3) Text("+${lecteurs.size - 3}", fontSize = 11.sp, color = st.heure ?: MaterialTheme.colorScheme.onSurfaceVariant)
+            if (lecteurs.size > 3) Text("+${lecteurs.size - 3}", fontSize = 12.sp, color = (st.heure ?: MaterialTheme.colorScheme.onSurfaceVariant).lisibleSur(fondConv))
         }
         // « Vu » (LinkedIn) : sous votre dernier message lu, avec la pastille du contact
         if (vu) Row(Modifier.align(Alignment.End).padding(top = 2.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Vu ", fontSize = 11.5.sp, color = st.heure ?: MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Vu ", fontSize = 12.5.sp, color = (st.heure ?: MaterialTheme.colorScheme.onSurfaceVariant).lisibleSur(fondConv))
             PastilleAuteur(c.nom, 16.dp)
         }
     }
@@ -1810,7 +1821,7 @@ private fun texteAvecLiens(t: TexteMessage, couleur: Color, ctx: Context): andro
                 fr.messagerie.unifiee.MiseEnForme.Style.BARRE -> androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough)
                 fr.messagerie.unifiee.MiseEnForme.Style.CODE -> androidx.compose.ui.text.SpanStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
                     background = couleur.copy(alpha = 0.12f))
-                fr.messagerie.unifiee.MiseEnForme.Style.CITATION -> androidx.compose.ui.text.SpanStyle(fontStyle = FontStyle.Italic, color = couleur.copy(alpha = 0.75f))
+                fr.messagerie.unifiee.MiseEnForme.Style.CITATION -> androidx.compose.ui.text.SpanStyle(fontStyle = FontStyle.Italic, color = couleur.copy(alpha = 0.85f))
             }
             if (p.fin <= t.texte.length) addStyle(style, p.debut, p.fin)
         }
@@ -1953,15 +1964,15 @@ private fun Citation(cle: String, moi: Boolean, couleur: Color, c: Conversation,
     val cite by androidx.compose.runtime.produceState<Message?>(null, cle) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Moteur.archive.messageParCle(cle) }
     }
-    val accent = if (moi) Color.White else c.source.teinte()
+    val accent = if (moi) couleur else c.source.teinte().lisibleSur(MaterialTheme.colorScheme.surfaceContainerHigh)
     Row(
         Modifier.padding(bottom = 6.dp).widthIn(min = 120.dp).clip(RoundedCornerShape(8.dp))
             .background(couleur.copy(alpha = 0.10f)).clickable { aller() },
     ) {
         Box(Modifier.width(3.dp).height(42.dp).background(accent))
         Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
-            Text(cite?.auteur ?: "Message", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = accent, maxLines = 1)
-            Text(cite?.let { apercuMessage(it) } ?: "Message plus ancien", fontSize = 13.sp, color = couleur.copy(alpha = 0.85f),
+            Text(cite?.auteur ?: "Message", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = accent, maxLines = 1)
+            Text(cite?.let { apercuMessage(it) } ?: "Message plus ancien", fontSize = 14.sp, lineHeight = 19.sp, color = couleur.copy(alpha = 0.88f),
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -2169,14 +2180,14 @@ private fun ActionSelection(icone: androidx.compose.ui.graphics.vector.ImageVect
 
 /** Accusé d'un message envoyé, dessiné à la façon de la messagerie (coches ou cercles). */
 @Composable
-private fun Accuse(st: StyleConv, lu: Boolean, recu: Boolean, gris: Color) {
+private fun Accuse(st: StyleConv, lu: Boolean, recu: Boolean, gris: Color, luCouleur: Color = st.luCouleur) {
     val texte = when { lu -> "Lu"; recu -> "Distribué"; else -> "Envoyé" }
     if (st.accuses == Accuses.CERCLES) Row(Modifier.semantics { contentDescription = texte }) {
         val icone = if (lu) Icons.Filled.CheckCircle else Icons.Outlined.CheckCircle
-        Icon(icone, null, tint = gris, modifier = Modifier.size(13.dp))
-        if (recu) Icon(icone, null, tint = gris, modifier = Modifier.offset(x = (-4).dp).size(13.dp))
-    } else Text(if (recu) "✓✓" else "✓", fontSize = 11.sp, fontWeight = FontWeight.Bold,
-        color = if (lu) st.luCouleur else gris,
+        Icon(icone, null, tint = gris, modifier = Modifier.size(14.dp))
+        if (recu) Icon(icone, null, tint = gris, modifier = Modifier.offset(x = (-4).dp).size(14.dp))
+    } else Text(if (recu) "✓✓" else "✓", fontSize = 12.sp, fontWeight = FontWeight.Bold,
+        color = if (lu) luCouleur else gris,
         modifier = Modifier.semantics { contentDescription = texte })
 }
 

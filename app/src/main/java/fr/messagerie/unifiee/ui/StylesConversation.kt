@@ -4,6 +4,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -119,3 +121,53 @@ fun Modifier.fondConversation(st: StyleConv): Modifier = if (st.fond == null && 
         }
     }
 }
+
+/* ---------- Lisibilité (contraste WCAG) ---------- */
+
+/** Rapport de contraste WCAG 2 entre deux couleurs (1 à 21). */
+fun contraste(a: Color, b: Color): Float {
+    val la = a.luminance(); val lb = b.luminance()
+    return (maxOf(la, lb) + 0.05f) / (minOf(la, lb) + 0.05f)
+}
+
+/**
+ * La couleur, foncée (ou éclaircie sur fond sombre) juste assez pour atteindre le contraste [mini] sur [fond] :
+ * 4,5 pour du texte (WCAG AA), 3 pour une icône. La teinte d'origine est gardée autant que possible.
+ */
+fun Color.lisibleSur(fond: Color, mini: Float = 4.5f): Color {
+    val f = if (fond.alpha < 1f) fond.compositeOver(Color.White) else fond
+    val depart = if (alpha < 1f) compositeOver(f) else this
+    if (contraste(depart, f) >= mini) return depart
+    val cible = if (contraste(Color.Black, f) >= contraste(Color.White, f)) Color.Black else Color.White
+    var t = 0.05f
+    while (t < 1f) {
+        val c = lerp(depart, cible, t)
+        if (contraste(c, f) >= mini) return c
+        t += 0.05f
+    }
+    return cible
+}
+
+/** Bulle colorée qui porte du texte blanc : la teinte de la messagerie, foncée si besoin pour un contraste AA. */
+fun Color.pourTexteBlanc(): Color {
+    if (contraste(Color.White, this) >= 4.6f) return this
+    var t = 0.04f
+    while (t < 1f) {
+        val c = lerp(this, Color.Black, t)
+        if (contraste(Color.White, c) >= 4.6f) return c
+        t += 0.04f
+    }
+    return Color.Black
+}
+
+/**
+ * Texte des messages : un peu plus grand que le corps Material (17 sp au lieu de 16), interligne aéré
+ * et espacement des lettres resserré (0,5 sp de Material gêne la lecture des longs messages).
+ * Suit la police et la taille du texte choisies dans Réglages > Apparence.
+ */
+@Composable
+fun styleMessage(): androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodyLarge.copy(
+    fontSize = androidx.compose.ui.unit.TextUnit(17f, androidx.compose.ui.unit.TextUnitType.Sp),
+    lineHeight = androidx.compose.ui.unit.TextUnit(24f, androidx.compose.ui.unit.TextUnitType.Sp),
+    letterSpacing = androidx.compose.ui.unit.TextUnit(0.15f, androidx.compose.ui.unit.TextUnitType.Sp),
+)
