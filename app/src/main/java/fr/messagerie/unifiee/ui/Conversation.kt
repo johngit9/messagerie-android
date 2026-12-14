@@ -28,6 +28,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.content.contentReceiver
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -259,7 +260,9 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
     val liste = androidx.compose.foundation.lazy.rememberLazyListState()
     val ctxVocal = LocalContext.current
     val enregistreur = remember(c.cle) { fr.messagerie.unifiee.Enregistreur(ctxVocal.applicationContext) }
-    var vocal by remember(c.cle) { mutableStateOf(0) }   // 0 rien, 1 enregistrement, 2 aperçu
+    var vocal by remember(c.cle) { mutableStateOf(0) }   // 0 rien, 1 enregistrement, 2 aperçu, 3 mise en texte
+    var avancementDictee by remember(c.cle) { mutableStateOf("") }
+    var tacheDictee by remember(c.cle) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var ecouteVocal by remember(c.cle) { mutableStateOf(false) }
     var tempsVocal by remember(c.cle) { mutableStateOf(0L) }
     androidx.compose.runtime.DisposableEffect(c.cle) { onDispose { enregistreur.annuler() } }
@@ -330,6 +333,29 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
     }
 
     fun afficher(t: String) { portee.launch { snack.showSnackbar(t) } }
+    // « Texte » : la voix enregistrée devient du texte, placé dans la zone d'écriture pour relecture.
+    // Rien n'est envoyé ; en cas d'échec, l'enregistrement reste (écouter, envoyer en vocal ou réessayer).
+    fun mettreEnTexte() {
+        val f = enregistreur.fichier ?: return
+        enregistreur.arreterEcoute(); ecouteVocal = false
+        vocal = 3; avancementDictee = ""
+        tacheDictee = portee.launch {
+            try {
+                val t = fr.messagerie.unifiee.Transcripteur.transcrireFichier(f) { a -> avancementDictee = a }
+                val avant = brouillon.trimEnd()
+                val nouveau = if (avant.isEmpty()) t else "$avant $t"
+                brouillon = nouveau
+                champ = androidx.compose.ui.text.input.TextFieldValue(nouveau, androidx.compose.ui.text.TextRange(nouveau.length))
+                enregistreur.annuler(); vocal = 0
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                if (vocal == 3) vocal = 2
+                throw e
+            } catch (e: Exception) {
+                vocal = 2
+                afficher("Mise en texte impossible : " + (e.message ?: "erreur"))
+            } finally { tacheDictee = null }
+        }
+    }
     val lignesActuelles by androidx.compose.runtime.rememberUpdatedState(lignes)
     /** Fait défiler jusqu'à un message (cité, épinglé, favori), même ancien. */
     fun allerAuMessage(cle: String) {
@@ -900,12 +926,28 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         val sec = (if (vocal == 1) tempsVocal else enregistreur.dureeMs) / 1000
+                        // Deux façons de finir : « Texte » (la voix devient du texte à relire) ou « Vocal » (message audio)
+                        val dicteePossible = fr.messagerie.unifiee.Transcripteur.possible
+                        val envoiVocal = Moteur.vocalPossible(c)
                         if (vocal == 1) {
                             Box(Modifier.size(10.dp).background(MaterialTheme.colorScheme.error, CircleShape))
-                            Text("Enregistrement  ${sec / 60}:${"%02d".format(sec % 60)}", modifier = Modifier.weight(1f))
-                            TextButton(onClick = { enregistreur.annuler(); vocal = 0 }) { Text("Annuler") }
-                            Button(onClick = { vocal = if (enregistreur.arreter()) 2 else 0; if (vocal == 0) afficher("Vocal trop court") },
-                                colors = ButtonDefaults.buttonColors(containerColor = c.source.teinte())) { Text("Arrêter") }
+                            Text((if (dicteePossible && envoiVocal) "" else "Enregistrement  ") + "${sec / 60}:${"%02d".format(sec % 60)}",
+                                maxLines = 1, modifier = Modifier.weight(1f))
+                            IconButton(onClick = { enregistreur.annuler(); vocal = 0 }) { Icon(Icons.Outlined.Close, "Annuler l'enregistrement") }
+                            if (dicteePossible) OutlinedButton(onClick = {
+                                if (enregistreur.arreter()) mettreEnTexte() else { vocal = 0; afficher("Enregistrement trop court") }
+                            }, contentPadding = PaddingValues(horizontal = 12.dp)) {
+                                Icon(Icons.Outlined.TextFields, null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Texte")
+                            }
+                            if (envoiVocal) Button(onClick = { vocal = if (enregistreur.arreter()) 2 else 0; if (vocal == 0) afficher("Vocal trop court") },
+                                colors = ButtonDefaults.buttonColors(containerColor = c.source.teinte()), contentPadding = PaddingValues(horizontal = 12.dp)) {
+                                Icon(Icons.Outlined.Mic, null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Vocal")
+                            }
+                        } else if (vocal == 3) {
+                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = c.source.teinte())
+                            Text("Mise en texte…" + (if (avancementDictee.isNotEmpty()) "  $avancementDictee" else ""),
+                                maxLines = 1, modifier = Modifier.weight(1f).padding(start = 6.dp))
+                            TextButton(onClick = { tacheDictee?.cancel(); vocal = 2 }) { Text("Annuler") }
                         } else {
                             IconButton(onClick = {
                                 if (ecouteVocal) { enregistreur.arreterEcoute(); ecouteVocal = false }
@@ -913,7 +955,8 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
                             }) { Icon(if (ecouteVocal) Icons.Outlined.Stop else Icons.Outlined.PlayArrow, if (ecouteVocal) "Arrêter l'écoute" else "Écouter") }
                             Text("Vocal  ${sec / 60}:${"%02d".format(sec % 60)}", modifier = Modifier.weight(1f))
                             IconButton(onClick = { enregistreur.annuler(); vocal = 0; ecouteVocal = false }) { Icon(Icons.Outlined.Delete, "Supprimer le vocal") }
-                            Button(onClick = {
+                            if (dicteePossible) IconButton(onClick = { mettreEnTexte() }) { Icon(Icons.Outlined.TextFields, "Mettre en texte (à relire avant l'envoi)") }
+                            if (envoiVocal) Button(onClick = {
                                 val f = enregistreur.fichier ?: return@Button
                                 enregistreur.arreterEcoute(); ecouteVocal = false
                                 envoi = true
@@ -1112,7 +1155,8 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
                             }
                         }
                         // Bouton rond : micro quand le champ est vide, sinon envoyer
-                        val micro = brouillon.isBlank() && enModification == null && Moteur.vocalPossible(c)
+                        val micro = brouillon.isBlank() && enModification == null && c.source != Source.TEAMS &&
+                            (Moteur.vocalPossible(c) || fr.messagerie.unifiee.Transcripteur.possible)
                         Box(Modifier.size(52.dp).clip(CircleShape).background(if (micro || brouillon.isNotBlank()) c.source.teinte() else c.source.teinte().copy(alpha = 0.4f))
                             .clickable(enabled = micro || (brouillon.isNotBlank() && !envoi)) {
                                 if (micro) {
@@ -1145,7 +1189,7 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
                             }, contentAlignment = Alignment.Center) {
                             if (envoi) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
                             else if (enModification != null && !micro) Icon(Icons.Outlined.Check, "Enregistrer la modification", tint = Color.White)
-                            else Icon(if (micro) Icons.Outlined.Mic else Icons.AutoMirrored.Outlined.Send, if (micro) "Enregistrer un vocal" else "Envoyer", tint = Color.White)
+                            else Icon(if (micro) Icons.Outlined.Mic else Icons.AutoMirrored.Outlined.Send, if (micro) "Enregistrer : en vocal ou en texte" else "Envoyer", tint = Color.White)
                         }
                     }
                     }
