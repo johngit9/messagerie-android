@@ -11,6 +11,7 @@ class Relais(private val cfg: Config) {
         const val MAX_PAR_PASSAGE = 6_000
         @Volatile var derniereBonne: String? = null
         @Volatile private var verifieLe = 0L
+        @Volatile private var versionInvitations: Int? = null
     }
 
     private var base = ""
@@ -137,7 +138,11 @@ class Relais(private val cfg: Config) {
         val j = get(chemin, 45_000)
         val v = if (j.has("lus_version")) j.optInt("lus_version") else (lusVersion ?: 0)
         val msgs = j.optJSONArray("messages")?.length() ?: 0
-        return (msgs > 0 || (lusVersion != null && v != lusVersion)) to v
+        // Nouvelle invitation (ou acceptée / refusée ailleurs) : le relais change « invitations_version »
+        val inv = if (j.has("invitations_version")) j.optInt("invitations_version") else null
+        val invChange = inv != null && versionInvitations != null && inv != versionInvitations
+        if (inv != null) versionInvitations = inv
+        return (msgs > 0 || invChange || (lusVersion != null && v != lusVersion)) to v
     }
 
     /** Salons de la passerelle WhatsApp → identifiant WhatsApp (numéro@s.whatsapp.net ou groupe@g.us). */
@@ -367,6 +372,59 @@ class Relais(private val cfg: Config) {
         val j = JSONObject(r.texte)
         val salon = j.optString("salon").takeIf { it.startsWith("!") } ?: throw Exception("réponse du relais incomplète")
         return salon to (j.optString("nom").takeIf { it.isNotEmpty() && it != "null" } ?: utilisateur)
+    }
+
+    // MARK: Invitations aux groupes Element — accepter, refuser, inviter : UNIQUEMENT sur un appui de l'utilisateur
+
+    /** Invitation reçue : salon, nom du groupe, qui invite, groupe ou discussion à deux, nombre de membres, date. */
+    data class Invitation(val salon: String, val nom: String, val parId: String, val parNom: String,
+                          val estGroupe: Boolean, val membres: Int, val ts: Long, val sujet: String)
+
+    /** Invitations en attente (lecture seule). null si le relais ne connaît pas encore la route. */
+    fun invitations(): List<Invitation>? {
+        connecter()
+        val r = Http.requete("$base/invitations", jeton = jeton, delaiMs = 10_000)
+        if (r.code == 404) return null
+        if (r.code != 200) throw ErreurHttp(r.code, "invitations")
+        return JSONObject(r.texte).optJSONArray("invitations")?.objets()?.mapNotNull { o ->
+            val salon = o.optString("salon").takeIf { it.startsWith("!") } ?: return@mapNotNull null
+            val parId = o.optString("invite_par").takeIf { it != "null" }.orEmpty()
+            val parNom = o.optString("invite_par_nom").takeIf { it.isNotEmpty() && it != "null" } ?: parId.removePrefix("@").substringBefore(':')
+            Invitation(salon, o.optString("nom").takeIf { it.isNotEmpty() && it != "null" } ?: parNom.ifEmpty { "Groupe Element" },
+                parId, parNom, o.optBoolean("est_groupe", true), o.optInt("membres", 0), o.optLong("ts", 0),
+                o.optString("sujet").takeIf { it != "null" }.orEmpty())
+        } ?: emptyList()
+    }
+
+    private fun erreurDe(r: Http.Reponse, defaut: String): Exception {
+        val j = runCatching { JSONObject(r.texte) }.getOrNull()
+        return Exception(j?.optString("erreur")?.ifBlank { null } ?: j?.optString("detail")?.ifBlank { null } ?: when (r.code) {
+            403 -> "refusé par le serveur (droits insuffisants)"
+            404 -> "le relais ne gère pas encore les invitations (mettre à jour le relais)"
+            else -> "$defaut (erreur ${r.code})"
+        })
+    }
+
+    /** Rejoint le groupe où vous êtes invité — UNIQUEMENT sur « Rejoindre ». Renvoie le nom du salon. */
+    fun accepterInvitation(salon: String): String {
+        connecter()
+        val r = Http.requete("$base/invitation/accepter", "POST", jeton, JSONObject().put("salon", salon).toString(), 45_000)
+        if (r.code != 200) throw erreurDe(r, "impossible de rejoindre")
+        return runCatching { JSONObject(r.texte).optString("nom") }.getOrDefault("").takeIf { it != "null" }.orEmpty()
+    }
+
+    /** Refuse l'invitation (le salon disparaît de vos invitations) — UNIQUEMENT après votre confirmation. */
+    fun refuserInvitation(salon: String) {
+        connecter()
+        val r = Http.requete("$base/invitation/refuser", "POST", jeton, JSONObject().put("salon", salon).toString(), 20_000)
+        if (r.code != 200) throw erreurDe(r, "impossible de refuser")
+    }
+
+    /** Invite quelqu'un dans un groupe Element existant — UNIQUEMENT après votre confirmation. */
+    fun inviter(salon: String, utilisateur: String) {
+        connecter()
+        val r = Http.requete("$base/inviter", "POST", jeton, JSONObject().put("salon", salon).put("utilisateur", utilisateur).toString(), 20_000)
+        if (r.code != 200) throw erreurDe(r, "invitation impossible")
     }
 
     /** Présence de l'autre membre de chaque salon Element à deux (lecture seule) : salon → online / unavailable / offline. */

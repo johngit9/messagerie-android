@@ -180,6 +180,10 @@ fun EcranListe(e: Etat, vm: ListeVM, ouvrir: (String) -> Unit, ouvrirReglages: (
                 if (choisies.isEmpty() && vacances) BandeauVacances()
                 val partage by fr.messagerie.unifiee.Raccourcis.partageEnAttente.collectAsState()
                 partage?.takeIf { it.cle == null }?.let { p -> BandeauPartage(p) }
+                // Invitations aux groupes Element : rejoindre ou refuser d'un appui (rien ne part sans cet appui)
+                val invitations by Moteur.invitations.collectAsState()
+                if (choisies.isEmpty() && invitations.isNotEmpty() && (source == null || source == Source.ELEMENT))
+                    BandeauInvitations(invitations) { cle -> vm.derniereOuverte = cle; ouvrir(cle) }
 
                 if (visibles.isEmpty() && ailleurs.isEmpty()) {
                     val q = recherche.trim()
@@ -1217,5 +1221,76 @@ private fun BandeauStatuts(c: Conversation, ouvrir: () -> Unit) {
             Text(texte, fontSize = 13.sp, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = cs.onSurfaceVariant)
+    }
+}
+
+/** Invitations Element en attente : qui invite, quel groupe, « Refuser » (confirmé) ou « Rejoindre ». */
+@Composable
+private fun BandeauInvitations(invitations: List<fr.messagerie.unifiee.Relais.Invitation>, ouvrir: (String) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val portee = rememberCoroutineScope()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var enCours by remember { mutableStateOf<String?>(null) }
+    var aRefuser by remember { mutableStateOf<fr.messagerie.unifiee.Relais.Invitation?>(null) }
+    var tout by remember { mutableStateOf(false) }
+    fun dire(t: String) = android.widget.Toast.makeText(ctx, t, android.widget.Toast.LENGTH_LONG).show()
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+            .background(cs.surface, RoundedCornerShape(16.dp))
+            .border(1.dp, Source.ELEMENT.teinte().copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Text(if (invitations.size == 1) "Invitation Element" else "${invitations.size} invitations Element",
+            fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Source.ELEMENT.teinte(), modifier = Modifier.padding(bottom = 4.dp))
+        (if (tout) invitations else invitations.take(3)).forEach { inv ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Avatar(inv.nom, Source.ELEMENT, inv.estGroupe, taille = 40.dp, bordure = cs.surface)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(inv.nom, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        buildString {
+                            append(inv.parNom.ifEmpty { "Quelqu'un" }).append(if (inv.estGroupe) " vous invite" else " veut discuter")
+                            if (inv.membres > 1) append(" · ${inv.membres} membres")
+                            if (inv.ts > 0) append(" · ").append(dateCourte(inv.ts))
+                        },
+                        fontSize = 12.sp, color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    )
+                    if (inv.sujet.isNotBlank()) Text(inv.sujet, fontSize = 12.sp, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(start = 50.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { aRefuser = inv }, enabled = enCours == null, modifier = Modifier.heightIn(min = 44.dp)) { Text("Refuser") }
+                androidx.compose.material3.Button(
+                    onClick = {
+                        enCours = inv.salon
+                        portee.launch {
+                            val (cle, texte) = Moteur.accepterInvitation(inv)
+                            enCours = null
+                            if (cle != null) { dire(texte); ouvrir(cle) } else dire("Échec : $texte")
+                        }
+                    },
+                    enabled = enCours == null, modifier = Modifier.heightIn(min = 44.dp),
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Source.ELEMENT.teinte(), contentColor = Color.White),
+                ) { Text(if (enCours == inv.salon) "Un instant…" else "Rejoindre") }
+            }
+        }
+        if (invitations.size > 3 && !tout) TextButton(onClick = { tout = true }) { Text("Voir les ${invitations.size - 3} autres") }
+    }
+    aRefuser?.let { inv ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { aRefuser = null },
+            title = { Text("Refuser l'invitation ?") },
+            text = { Text("Vous ne rejoindrez pas « ${inv.nom} ». ${inv.parNom.ifEmpty { "La personne" }} pourra voir que l'invitation a été refusée, et devra vous réinviter si vous changez d'avis.") },
+            confirmButton = { TextButton(onClick = {
+                aRefuser = null; enCours = inv.salon
+                portee.launch {
+                    val err = Moteur.refuserInvitation(inv)
+                    enCours = null
+                    dire(err?.let { "Échec : $it" } ?: "Invitation refusée")
+                }
+            }) { Text("Refuser", color = cs.error) } },
+            dismissButton = { TextButton(onClick = { aRefuser = null }) { Text("Annuler") } },
+        )
     }
 }

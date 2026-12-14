@@ -299,6 +299,7 @@ object Moteur {
                         if (archive.curseur("element.seq") == null) _etat.update { it.copy(importEnCours = "Import de l'historique Element…") }
                         val n = Relais(cfg).synchroniser(archive)
                         runCatching { Relais(cfg).lus() }.getOrNull()?.let { appliquerLectures(it.second) }
+                        runCatching { rafraichirInvitations() }
                         if (n >= Relais.MAX_PAR_PASSAGE) _etat.update { it.copy(importEnCours = "Import de l'historique Element…") }
                         EtatSource.Ok(0).also { progres(Source.ELEMENT, it) }
                     } catch (e: Exception) { EtatSource.Erreur(e.message ?: e.toString()) }
@@ -1087,6 +1088,80 @@ object Moteur {
             }
             cle to "Discussion ouverte"
         } catch (e: Exception) { null to (e.message ?: e.toString()) }
+    }
+
+    // MARK: Invitations aux groupes Element (rejoindre / refuser / inviter : uniquement sur un appui)
+
+    private val _invitations = MutableStateFlow<List<Relais.Invitation>>(emptyList())
+    /** Invitations Element en attente, les plus récentes d'abord. */
+    val invitations: StateFlow<List<Relais.Invitation>> = _invitations
+
+    /** Relit les invitations du relais ; notifie celles qu'on n'a encore jamais vues (une seule fois chacune). */
+    private fun rafraichirInvitations() {
+        val liste = Relais(cfg).invitations()?.sortedByDescending { it.ts } ?: return
+        _invitations.value = liste
+        val vues = archive.curseur("element.invitations")?.split("\n")?.filter { it.isNotEmpty() }?.toSet() ?: emptySet()
+        val nouvelles = liste.filter { it.salon !in vues }
+        // La toute première fois, on ne notifie pas les anciennes invitations : le bandeau suffit
+        if (archive.curseur("element.invitations") != null) nouvelles.forEach { notifierInvitation(it) }
+        archive.definirCurseur("element.invitations", (liste.map { it.salon }).joinToString("\n").ifEmpty { "-" })
+    }
+
+    private fun notifierInvitation(inv: Relais.Invitation) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+        val canal = "invitations"
+        if (Build.VERSION.SDK_INT >= 26) app.getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel(canal, "Invitations aux groupes", NotificationManager.IMPORTANCE_DEFAULT).apply { setShowBadge(false) })
+        val intent = Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val pi = PendingIntent.getActivity(app, ("invitation" + inv.salon).hashCode(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val n = NotificationCompat.Builder(app, canal)
+            .setSmallIcon(R.drawable.ic_bulle)
+            .setContentTitle(if (inv.estGroupe) "Invitation : ${inv.nom}" else "Nouvelle discussion Element")
+            .setContentText("${inv.parNom} vous invite" + (if (inv.estGroupe) " à rejoindre ce groupe" else " à discuter") + " — touchez pour répondre")
+            .setColor(cfg.couleurEffective(Source.ELEMENT).toInt())
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .build()
+        try { NotificationManagerCompat.from(app).notify(("invitation" + inv.salon).hashCode(), n) } catch (_: SecurityException) {}
+    }
+
+    private fun oublierNotificationInvitation(salon: String) =
+        runCatching { NotificationManagerCompat.from(app).cancel(("invitation$salon").hashCode()) }
+
+    /** Rejoint le groupe : renvoie (clé de la conversation, message). Rien n'est écrit dans le groupe. */
+    suspend fun accepterInvitation(inv: Relais.Invitation): Pair<String?, String> = withContext(Dispatchers.IO) {
+        try {
+            val nom = Relais(cfg).accepterInvitation(inv.salon).ifEmpty { inv.nom }
+            _invitations.update { l -> l.filter { it.salon != inv.salon } }
+            oublierNotificationInvitation(inv.salon)
+            val cle = cleConv(Source.ELEMENT, inv.salon)
+            if (_etat.value.conversations.none { it.cle == cle }) {
+                discussionsVides[cle] = Conversation(cle, Source.ELEMENT, inv.salon, nom, inv.estGroupe, System.currentTimeMillis(), emptyList())
+                recharger()
+            }
+            portee.launch { delay(2_000); actualiser(relancerSiOccupe = true) }
+            cle to "Vous avez rejoint « $nom »"
+        } catch (e: Exception) { null to (e.message ?: e.toString()) }
+    }
+
+    /** Refuse l'invitation (après confirmation). Renvoie null si tout va bien, sinon l'erreur. */
+    suspend fun refuserInvitation(inv: Relais.Invitation): String? = withContext(Dispatchers.IO) {
+        try {
+            Relais(cfg).refuserInvitation(inv.salon)
+            _invitations.update { l -> l.filter { it.salon != inv.salon } }
+            oublierNotificationInvitation(inv.salon)
+            null
+        } catch (e: Exception) { e.message ?: e.toString() }
+    }
+
+    /** Invite une personne dans un groupe Element (après confirmation). Renvoie null si tout va bien, sinon l'erreur. */
+    suspend fun inviterElement(c: Conversation, p: Relais.Personne): String? = withContext(Dispatchers.IO) {
+        try {
+            if (c.source != Source.ELEMENT || !cfg.relaisConfigure) return@withContext "impossible pour ${c.source.libelle}"
+            Relais(cfg).inviter(c.jid, p.id)
+            null
+        } catch (e: Exception) { e.message ?: e.toString() }
     }
 
     suspend fun nouvelleDiscussion(s: Source, ident: String): Pair<String?, String> = withContext(Dispatchers.IO) {

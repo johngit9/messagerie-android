@@ -105,6 +105,7 @@ fun FeuilleInfos(
     var renommer by remember { mutableStateOf(false) }
     var ajouter by remember { mutableStateOf(false) }
     var aRetirer by remember { mutableStateOf<Moteur.Membre?>(null) }
+    var inviterElement by remember { mutableStateOf(false) }
     var gestionEnCours by remember { mutableStateOf(false) }
     fun gerer(action: suspend () -> String?, ok: String) {
         gestionEnCours = true
@@ -187,6 +188,13 @@ fun FeuilleInfos(
             if (c.estGroupe) Carte {
                 Text(membres?.let { "${it.size} membre" + if (it.size > 1) "s" else "" } ?: "Membres",
                     fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 14.dp, top = 14.dp, bottom = 6.dp))
+                // Element : inviter quelqu'un dans ce groupe (recherche dans l'annuaire, puis confirmation)
+                if (c.source == Source.ELEMENT && Moteur.cfg.relaisConfigure) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .clickable(enabled = !gestionEnCours) { inviterElement = true }.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.PersonAdd, null, tint = c.source.teinte())
+                    Spacer(Modifier.width(14.dp))
+                    Text(if (gestionEnCours) "Invitation en cours…" else "Inviter quelqu'un", fontSize = 15.sp, color = c.source.teinte(), fontWeight = FontWeight.SemiBold)
+                }
                 when {
                     membres == null && (c.source == Source.ELEMENT || c.source == Source.TEAMS) ->
                         Text("La liste des membres n'est pas disponible pour ${c.source.libelle}.", fontSize = 13.sp,
@@ -281,6 +289,10 @@ fun FeuilleInfos(
         exclus = membres.orEmpty().mapNotNull { it.numero }.toSet(), fermer = { ajouter = false }) { choisis ->
         ajouter = false
         choisis.firstOrNull()?.let { k -> gerer({ Moteur.ajouterMembre(c, k) }, "${k.nom} ajouté au groupe") }
+    }
+    if (inviterElement) DialogueInviterElement(c, fermer = { inviterElement = false }) { p ->
+        inviterElement = false
+        gerer({ Moteur.inviterElement(c, p) }, "Invitation envoyée à ${p.nom}")
     }
     if (confirmerDepart) AlertDialog(
         onDismissRequest = { confirmerDepart = false },
@@ -597,4 +609,62 @@ private fun Ligne(icone: ImageVector, texte: String, teinte: Color, clic: () -> 
         Spacer(Modifier.width(14.dp))
         Text(texte, fontSize = 14.sp, color = teinte, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
+}
+
+/** Recherche d'une personne Element (membres de vos groupes + annuaire du serveur), puis confirmation de l'invitation. */
+@Composable
+private fun DialogueInviterElement(c: Conversation, fermer: () -> Unit, inviter: (fr.messagerie.unifiee.Relais.Personne) -> Unit) {
+    var q by remember { mutableStateOf("") }
+    var resultats by remember { mutableStateOf<List<fr.messagerie.unifiee.Relais.Personne>>(emptyList()) }
+    var cherche by remember { mutableStateOf(false) }
+    var choisie by remember { mutableStateOf<fr.messagerie.unifiee.Relais.Personne?>(null) }
+    androidx.compose.runtime.LaunchedEffect(q) {
+        resultats = emptyList()
+        if (q.trim().length < 2) return@LaunchedEffect
+        kotlinx.coroutines.delay(400)
+        cherche = true
+        resultats = Moteur.chercherElement(q)
+        cherche = false
+    }
+    val cs = MaterialTheme.colorScheme
+    choisie?.let { p ->
+        AlertDialog(
+            onDismissRequest = { choisie = null },
+            title = { Text("Inviter ${p.nom} ?") },
+            text = { Text("${p.nom} recevra une invitation à rejoindre « ${c.nom} » dans Element. Aucun message n'est écrit dans le groupe.") },
+            confirmButton = { TextButton(onClick = { inviter(p) }) { Text("Inviter") } },
+            dismissButton = { TextButton(onClick = { choisie = null }) { Text("Annuler") } },
+        )
+        return
+    }
+    AlertDialog(
+        onDismissRequest = fermer,
+        title = { Text("Inviter dans « ${c.nom} »") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(q, { q = it.take(80) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text("Nom ou identifiant") }, leadingIcon = { Icon(Icons.Outlined.Search, null) })
+                when {
+                    q.trim().length < 2 -> Text("Tapez au moins 2 lettres.", fontSize = 13.sp, color = cs.onSurfaceVariant)
+                    cherche -> Text("Recherche…", fontSize = 13.sp, color = cs.onSurfaceVariant)
+                    resultats.isEmpty() -> Text("Personne trouvée.", fontSize = 13.sp, color = cs.onSurfaceVariant)
+                }
+                Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                    resultats.forEach { p ->
+                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).clickable { choisie = p }
+                            .padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Avatar(p.nom, Source.ELEMENT, false, taille = 32.dp)
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(p.nom, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (p.nom != p.id) Text(p.id, fontSize = 12.sp, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = fermer) { Text("Fermer") } },
+    )
 }
