@@ -139,6 +139,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import fr.messagerie.unifiee.Conversation
@@ -658,7 +659,10 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
                             modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                         is Ligne.NonLus -> Text("— Nouveaux messages —", fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                        is Ligne.Msg -> androidx.compose.runtime.CompositionLocalProvider(LocalContactConnu provides contactConnu) { Row(Modifier.fillMaxWidth().background(
+                        is Ligne.Msg -> androidx.compose.runtime.CompositionLocalProvider(LocalContactConnu provides contactConnu) { Column(Modifier.fillMaxWidth()) {
+                            // Element : avatar rond et nom coloré en gras au début du bloc
+                            if (st.chronologie && l.auteur) EnTeteElement(if (l.m.deMoi) "Vous" else l.m.auteur, st)
+                            Row(Modifier.fillMaxWidth().background(
                             when {
                                 l.m.cle in selection -> c.source.teinte().copy(alpha = 0.14f)
                                 l.m.cle == messageActif?.cle -> c.source.teinte().copy(alpha = 0.14f)
@@ -666,9 +670,14 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
                                 else -> Color.Transparent
                             }, RoundedCornerShape(14.dp))
                             .then(if (modeSelection) Modifier.clickable { basculerSelection(l.m) } else Modifier)
-                            .padding(top = if (l.auteur) 10.dp else 0.dp),
+                            .padding(top = if (l.auteur && !st.chronologie) 10.dp else 0.dp),
                             verticalAlignment = if (st.plat) Alignment.Top else Alignment.Bottom) {
                             if (modeSelection) { Spacer(Modifier.width(4.dp)); PastilleSelection(l.m.cle in selection, c.source.teinte()); Spacer(Modifier.width(6.dp)) }
+                            // Element : heure en petit à gauche de chaque ligne, sous l'avatar
+                            if (st.chronologie) {
+                                Text(heure(l.m.date), fontSize = 11.sp, color = st.heure ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1, modifier = Modifier.width(LARGEUR_MARGE_ELEMENT).padding(top = 5.dp))
+                            } else
                             // Fil plat (LinkedIn) : photo de chacun, vous compris, en tête de son bloc
                             if (st.plat) {
                                 Box(Modifier.size(36.dp)) { if (l.auteur) PastilleAuteur(if (l.m.deMoi) "Vous" else l.m.auteur, 36.dp) }
@@ -701,7 +710,7 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
                             reponsesFil = if (filOuvert == null) reponsesFils[l.m.cle] ?: 0 else 0,
                             ouvrirFil = { filOuvert = l.m.cle },
                             traduire = { afficher("Traduction…"); portee.launch { Moteur.traduire(l.m)?.let { afficher("Échec : $it") } } },
-                            modifier = if (Moteur.modifiable(l.m, c)) ({ enModification = l.m; reponseA = null; brouillon = l.m.texte }) else null) } } }
+                            modifier = if (Moteur.modifiable(l.m, c)) ({ enModification = l.m; reponseA = null; brouillon = l.m.texte }) else null) } } } }
                     }
                 }
                 if (historique.size < total) item(key = "plus") {
@@ -1264,6 +1273,25 @@ private fun copier(ctx: Context, texte: String) {
 private val COULEURS_AUTEURS = listOf(0xFF1E88E5, 0xFFD81B60, 0xFF8E24AA, 0xFF43A047, 0xFFF4511E, 0xFF00897B, 0xFF6D4C41, 0xFF3949AB, 0xFFC0CA33, 0xFF5E35B1)
 private fun couleurAuteur(nom: String) = Color(COULEURS_AUTEURS[Math.floorMod(nom.hashCode(), COULEURS_AUTEURS.size)])
 
+/** Largeur de la marge à gauche façon Element : avatar en tête de bloc, heure sur chaque ligne. */
+private val LARGEUR_MARGE_ELEMENT = 46.dp
+
+/** En-tête d'un bloc façon Element : avatar rond (initiale sur fond pâle) et nom en gras dans la même couleur. */
+@Composable
+private fun EnTeteElement(nom: String, st: StyleConv) {
+    val sombre = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val (encre, fond) = couleursElement(nom, sombre)
+    val initiale = nom.trim().firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString() ?: "?"
+    Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(LARGEUR_MARGE_ELEMENT)) {
+            Box(Modifier.size(30.dp).background(fond, CircleShape), contentAlignment = Alignment.Center) {
+                Text(initiale, color = encre, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        Text(nom, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = encre, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
 @Composable
 private fun PastilleAuteur(nom: String, taille: androidx.compose.ui.unit.Dp = 30.dp) {
     val initiale = nom.trim().firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString() ?: "?"
@@ -1345,7 +1373,7 @@ private fun Bulle(
             Text(m.auteur, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = couleurAuteur(m.auteur), modifier = Modifier.padding(start = 12.dp, bottom = 3.dp))
         }
         // Fil plat (LinkedIn) : nom et heure en tête du bloc
-        if (st.plat && afficherAuteur) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 2.dp)) {
+        if (st.plat && !st.chronologie && afficherAuteur) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 2.dp)) {
             Text(if (moi) "Vous" else m.auteur, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = st.texteAutre ?: MaterialTheme.colorScheme.onSurface)
             Text(" · " + heure(m.date), fontSize = 12.5.sp, color = st.heure ?: MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -1472,11 +1500,16 @@ private fun Bulle(
             FlowRow(Modifier.padding(top = 2.dp, start = 4.dp, end = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 groupes.forEach { (emoji, n) ->
                     val aMoi = monEmoji != null && cleEmoji(emoji) == cleEmoji(monEmoji)
+                    // Element : pastille bordée avec le nombre, même à 1 ; la vôtre bordée de vert
+                    val forme = RoundedCornerShape(if (st.chronologie) 8.dp else 12.dp)
+                    val accent = if (st.chronologie) st.luCouleur else c.source.teinte()
                     Text(
-                        emoji + if (n > 1) " $n" else "", fontSize = 13.sp,
+                        emoji + if (n > 1 || st.chronologie) " $n" else "", fontSize = 13.sp,
+                        color = if (st.chronologie) st.texteAutre ?: MaterialTheme.colorScheme.onSurface else Color.Unspecified,
                         modifier = Modifier
-                            .background(if (aMoi) c.source.teinte().copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp))
-                            .border(1.dp, if (aMoi) c.source.teinte() else MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+                            .background(if (aMoi) accent.copy(alpha = if (st.chronologie) 0.10f else 0.18f)
+                                else if (st.chronologie) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant, forme)
+                            .border(1.dp, if (aMoi) accent else MaterialTheme.colorScheme.outlineVariant, forme)
                             // Toucher : ajoute (ou retire) la vôtre ; appui long : qui a réagi
                             .combinedClickable(
                                 onClick = { if (modeSelection) basculer() else reagir(if (aMoi) null else emoji) },
