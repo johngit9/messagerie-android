@@ -94,6 +94,7 @@ fun FeuilleInfos(
     val portee = rememberCoroutineScope()
     var confirmerDepart by remember { mutableStateOf(false) }
     var depart by remember { mutableStateOf(false) }
+    val nature by produceState(Moteur.natureConnue(c), c.cle) { value = Moteur.nature(c) }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var accesContacts by remember { mutableStateOf(androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.READ_CONTACTS) ==
         android.content.pm.PackageManager.PERMISSION_GRANTED) }
@@ -130,7 +131,7 @@ fun FeuilleInfos(
                 Text(c.nom, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(
                     buildString {
-                        append(if (c.estGroupe) "Groupe" else "Discussion")
+                        append(when (nature) { Moteur.Nature.CANAL -> "Canal"; Moteur.Nature.GROUPE -> "Groupe"; else -> if (c.estGroupe) "Groupe" else "Discussion" })
                         append(" · ").append(e.libelleSource(c))
                         membres?.let { append(" · ${it.size} membre" + if (it.size > 1) "s" else "") }
                     },
@@ -174,7 +175,7 @@ fun FeuilleInfos(
                 demanderAcces = { demandeContacts.launch(android.Manifest.permission.READ_CONTACTS) })
             // Réglages de la conversation (notifications, Pro/Perso, épingler, archiver…)
             Carte {
-                actionsConversation(e, c).forEachIndexed { i, a ->
+                actionsConversation(e, c).filter { !it.libelle.startsWith("Quitter") }.forEachIndexed { i, a ->
                     if (i > 0) HorizontalDivider(Modifier.padding(start = 52.dp), color = cs.outlineVariant)
                     Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable { if (a.confirmer != null) aConfirmer = a else a.faire() }.padding(horizontal = 14.dp),
                         verticalAlignment = Alignment.CenterVertically) {
@@ -245,15 +246,15 @@ fun FeuilleInfos(
                     }
                 }
             }
-            // Quitter le groupe
-            if (c.estGroupe) Carte {
-                if (Moteur.peutQuitter(c)) Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(enabled = !depart) { confirmerDepart = true }.padding(horizontal = 14.dp),
+            // Quitter le groupe ou le canal (canal Telegram, petit groupe : nature lue sur le serveur)
+            if (nature == Moteur.Nature.GROUPE || nature == Moteur.Nature.CANAL) Carte {
+                if (Moteur.peutQuitter(c, nature)) Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(enabled = !depart) { confirmerDepart = true }.padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.AutoMirrored.Outlined.ExitToApp, null, tint = cs.error)
                     Spacer(Modifier.width(14.dp))
-                    Text(if (depart) "Départ en cours…" else "Quitter le groupe", fontSize = 15.sp, color = cs.error, fontWeight = FontWeight.SemiBold)
+                    Text(if (depart) "Départ en cours…" else Moteur.libelleQuitter(nature), fontSize = 15.sp, color = cs.error, fontWeight = FontWeight.SemiBold)
                 }
-                else Text("Pour quitter ce groupe, utilisez l'appli ${c.source.libelle}.", fontSize = 13.sp, color = cs.onSurfaceVariant,
+                else Text("Pour quitter, utilisez l'appli ${c.source.libelle}.", fontSize = 13.sp, color = cs.onSurfaceVariant,
                     modifier = Modifier.padding(14.dp))
             }
         }
@@ -294,24 +295,40 @@ fun FeuilleInfos(
         inviterElement = false
         gerer({ Moteur.inviterElement(c, p) }, "Invitation envoyée à ${p.nom}")
     }
-    if (confirmerDepart) AlertDialog(
-        onDismissRequest = { confirmerDepart = false },
+    if (confirmerDepart) DialogueQuitter(c, nature, fermer = { confirmerDepart = false }, enCours = { depart = it }, message = message,
+        apres = { fermer(); apresSuppression() })
+}
+
+/**
+ * Confirmation avant de quitter un groupe ou un canal (rien ne part sans « Quitter »).
+ * La passerelle transmet le départ à la messagerie ; la conversation est ensuite archivée dans Messagerie.
+ */
+@Composable
+fun DialogueQuitter(c: Conversation, nature: Moteur.Nature?, fermer: () -> Unit, message: (String) -> Unit,
+                    enCours: (Boolean) -> Unit = {}, apres: () -> Unit = {}) {
+    val portee = rememberCoroutineScope()
+    val canal = nature == Moteur.Nature.CANAL
+    val ce = if (canal) "ce canal" else "ce groupe"
+    AlertDialog(
+        onDismissRequest = fermer,
         title = { Text("Quitter « ${c.nom} » ?") },
         text = {
-            Text("Vous ne recevrez plus les messages de ce groupe et il sera archivé dans Messagerie. " +
-                "La passerelle ${c.source.libelle} transmet votre départ ; s'il n'apparaît pas dans l'appli ${c.source.libelle}, quittez aussi depuis celle-ci.")
+            Text("Vous ne recevrez plus les messages de $ce et il sera archivé dans Messagerie. " + when (c.source) {
+                Source.ELEMENT -> "Les autres membres verront que vous êtes parti ; pour revenir, il faudra une nouvelle invitation."
+                else -> "La passerelle ${c.source.libelle} transmet votre départ ; s'il n'apparaît pas dans l'appli ${c.source.libelle}, quittez aussi depuis celle-ci."
+            })
         },
         confirmButton = {
             TextButton(onClick = {
-                confirmerDepart = false; depart = true
+                fermer(); enCours(true)
                 portee.launch {
                     val err = Moteur.quitterGroupe(c)
-                    depart = false
-                    if (err == null) { message("Vous avez quitté « ${c.nom} »"); fermer() } else message("Échec : $err")
+                    enCours(false)
+                    if (err == null) { message("Vous avez quitté « ${c.nom} »"); apres() } else message("Échec : $err")
                 }
-            }) { Text("Quitter le groupe", color = MaterialTheme.colorScheme.error) }
+            }) { Text(Moteur.libelleQuitter(nature), color = MaterialTheme.colorScheme.error) }
         },
-        dismissButton = { TextButton(onClick = { confirmerDepart = false }) { Text("Annuler") } },
+        dismissButton = { TextButton(onClick = fermer) { Text("Annuler") } },
     )
 }
 

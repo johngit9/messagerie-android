@@ -241,6 +241,31 @@ class Matrix(private val cfg: Config) {
         }
     }
 
+    /**
+     * Nature d'un salon (lecture seule) : peut-on y écrire (sinon c'est un canal de diffusion, ex. canal Telegram),
+     * et, si demandé, le type de salon annoncé par la passerelle (« dm », « group_dm », « default »…).
+     */
+    data class NatureSalon(val peutEcrire: Boolean, val typePasserelle: String?)
+
+    fun natureSalon(salon: String, moi: String, avecType: Boolean): NatureSalon {
+        connecter()
+        val chemin = "/_matrix/client/v3/rooms/${Http.enc(salon)}/state"
+        val pl = runCatching { get("$chemin/m.room.power_levels/") }.getOrNull()
+        val peutEcrire = pl?.let {
+            val mien = it.optJSONObject("users")?.takeIf { u -> u.has(moi) }?.optInt(moi) ?: it.optInt("users_default", 0)
+            val requis = it.optJSONObject("events")?.takeIf { e -> e.has("m.room.message") }?.optInt("m.room.message")
+                ?: it.optInt("events_default", 0)
+            mien >= requis
+        } ?: true
+        if (!avecType) return NatureSalon(peutEcrire, null)
+        // État complet (petit pour une discussion à deux) : événement d'information de la passerelle
+        val r = Http.requete(base + chemin, jeton = jeton, delaiMs = 10_000)
+        val type = if (r.code != 200) null else runCatching { JSONArray(r.texte).objets() }.getOrDefault(emptyList())
+            .firstOrNull { it.optString("type") == "m.bridge" || it.optString("type") == "uk.half-shot.bridge" }
+            ?.optJSONObject("content")?.optJSONObject("channel")?.optString("fi.mau.room_type")
+        return NatureSalon(peutEcrire, type)
+    }
+
     /** Quitte le salon — UNIQUEMENT après la confirmation « Quitter le groupe ». */
     fun quitter(salon: String) {
         connecter()

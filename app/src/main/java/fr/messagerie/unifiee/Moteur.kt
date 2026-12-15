@@ -1658,17 +1658,69 @@ object Moteur {
         portee.launch(Dispatchers.IO) { runCatching { archive.effacerConversation(c.cle, jusqua); recharger() } }
     }
 
-    fun peutQuitter(c: Conversation) = c.estGroupe && cfg.matrixConfigure && c.source != Source.ELEMENT && c.source != Source.TEAMS
+    /** Discussion à deux, groupe ou canal de diffusion (ex. canal Telegram, où seuls les administrateurs écrivent). */
+    enum class Nature { DISCUSSION, GROUPE, CANAL }
 
-    /** Quitte le groupe — UNIQUEMENT après la confirmation de l'utilisateur. Renvoie null si c'est fait. */
+    private val natures = java.util.concurrent.ConcurrentHashMap<String, Nature>()
+
+    /** Nature déjà connue (sans réseau) : null si elle n'a pas encore été lue sur le serveur. */
+    fun natureConnue(c: Conversation): Nature? = natures[c.cle] ?: when {
+        c.estStatuts -> Nature.DISCUSSION
+        c.source == Source.ELEMENT || c.source == Source.TEAMS -> if (c.estGroupe) Nature.GROUPE else Nature.DISCUSSION
+        else -> null
+    }
+
+    /**
+     * Nature d'une conversation (lecture seule sur le serveur, gardée en mémoire) : un canal Telegram ou un petit
+     * groupe à un seul autre membre passe sinon pour une discussion à deux.
+     */
+    suspend fun nature(c: Conversation): Nature = withContext(Dispatchers.IO) {
+        natureConnue(c)?.let { return@withContext it }
+        val repli = if (c.estGroupe) Nature.GROUPE else Nature.DISCUSSION
+        if (!cfg.matrixConfigure) return@withContext repli
+        val salon = salonPourEnvoi(c) ?: return@withContext repli
+        val info = runCatching { Matrix(cfg).natureSalon(salon, cfg.matrixUtilisateur, avecType = !c.estGroupe) }.getOrNull()
+            ?: return@withContext repli
+        val n = when {
+            !info.peutEcrire -> Nature.CANAL
+            c.estGroupe -> Nature.GROUPE
+            info.typePasserelle == null || info.typePasserelle == "dm" -> Nature.DISCUSSION
+            else -> Nature.GROUPE
+        }
+        natures[c.cle] = n
+        n
+    }
+
+    fun libelleQuitter(n: Nature?) = if (n == Nature.CANAL) "Quitter le canal" else "Quitter le groupe"
+
+    fun peutQuitter(c: Conversation, n: Nature? = natureConnue(c)) = (n == Nature.GROUPE || n == Nature.CANAL) && when (c.source) {
+        Source.TEAMS -> false
+        Source.ELEMENT -> cfg.relaisConfigure
+        else -> cfg.matrixConfigure && !c.estStatuts
+    }
+
+    /** Quitte le groupe ou le canal — UNIQUEMENT après la confirmation de l'utilisateur. Renvoie null si c'est fait. */
     suspend fun quitterGroupe(c: Conversation): String? = withContext(Dispatchers.IO) {
         try {
-            if (!peutQuitter(c)) return@withContext "impossible de quitter ce groupe depuis Messagerie"
-            val salon = salonPourEnvoi(c) ?: return@withContext "groupe introuvable sur le serveur"
-            Matrix(cfg).quitter(salon)
+            val n = nature(c)
+            if (!peutQuitter(c, n)) return@withContext "impossible de quitter depuis Messagerie"
+            if (c.source == Source.ELEMENT) Relais(cfg).quitter(c.jid)
+            else Matrix(cfg).quitter(salonPourEnvoi(c) ?: return@withContext "introuvable sur le serveur")
             if (!_etat.value.estArchivee(c)) withContext(Dispatchers.Main) { basculerArchive(c) }
             null
         } catch (e: Exception) { e.message ?: e.toString() }
+    }
+
+    /** Même chose depuis un menu de la liste : le résultat s'affiche en bref message. */
+    fun quitterEnFond(c: Conversation) {
+        portee.launch {
+            val n = natureConnue(c)
+            val err = quitterGroupe(c)
+            withContext(Dispatchers.Main) {
+                android.widget.Toast.makeText(app, err?.let { "Échec : $it" }
+                    ?: "Vous avez quitté ${if (n == Nature.CANAL) "le canal" else "le groupe"} « ${c.nom} »", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     // MARK: Export d'une conversation (fichier texte, partagé seulement si vous le choisissez)
