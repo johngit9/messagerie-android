@@ -57,6 +57,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ExitToApp
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Bolt
@@ -124,6 +125,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -233,6 +235,8 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
     var ecrivent by remember(c.cle) { mutableStateOf(listOf<String>()) }
     LaunchedEffect(c.cle) { Moteur.suivreSaisie(c) { ecrivent = it } }
     var infos by remember { mutableStateOf(false) }
+    var aQuitter by remember { mutableStateOf(false) }
+    val nature by produceState(Moteur.natureConnue(c), c.cle) { value = Moteur.nature(c) }
     // Sélection de plusieurs messages (copier, transférer)
     var selection by remember(c.cle) { mutableStateOf(setOf<String>()) }
     var modeSelection by remember(c.cle) { mutableStateOf(false) }
@@ -597,7 +601,7 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
                         DropdownMenu(expanded = menuPlus, onDismissRequest = { menuPlus = false }) {
                             DropdownMenuItem(text = { Text("Rechercher") }, leadingIcon = { Icon(Icons.Outlined.Search, null) },
                                 onClick = { menuPlus = false; rechercheOuverte = true })
-                            DropdownMenuItem(text = { Text(if (c.estGroupe) "Infos du groupe" else "Infos du contact") }, leadingIcon = { Icon(Icons.Outlined.Info, null) },
+                            DropdownMenuItem(text = { Text(when (nature) { Moteur.Nature.CANAL -> "Infos du canal"; Moteur.Nature.GROUPE -> "Infos du groupe"; else -> if (c.estGroupe) "Infos du groupe" else "Infos du contact" }) }, leadingIcon = { Icon(Icons.Outlined.Info, null) },
                                 onClick = { menuPlus = false; infos = true })
                             DropdownMenuItem(text = { Text("Sélectionner des messages") }, leadingIcon = { Icon(Icons.Outlined.Checklist, null) },
                                 onClick = { menuPlus = false; modeSelection = true })
@@ -619,6 +623,10 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
                                 })
                             DropdownMenuItem(text = { Text("Actions de la conversation") }, leadingIcon = { Icon(Icons.Outlined.Tune, null) },
                                 onClick = { menuPlus = false; menu = true })
+                            if (Moteur.peutQuitter(c, nature)) DropdownMenuItem(
+                                text = { Text(Moteur.libelleQuitter(nature) + "…", color = MaterialTheme.colorScheme.error) },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Outlined.ExitToApp, null, tint = MaterialTheme.colorScheme.error) },
+                                onClick = { menuPlus = false; aQuitter = true })
                         }
                     }
                     Spacer(Modifier.width(4.dp))
@@ -1180,6 +1188,7 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
     if (infos) FeuilleInfos(e, c, historique, fermer = { infos = false },
         appeler = { menuAppel = true }, rechercher = { rechercheOuverte = true }, selectionner = { modeSelection = true },
         message = { afficher(it) }, apresSuppression = retour, ouvrir = ouvrir)
+    if (aQuitter) DialogueQuitter(c, nature, fermer = { aQuitter = false }, message = { afficher(it) }, apres = retour)
     // Suppression de messages : dans Messagerie seulement, après confirmation
     aSupprimer?.let { cles ->
         AlertDialog(

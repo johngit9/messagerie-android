@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Work
 import androidx.compose.material.icons.outlined.Restore
+import androidx.compose.material.icons.automirrored.outlined.ExitToApp
 import androidx.compose.material3.Icon
 import androidx.compose.ui.graphics.vector.ImageVector
 import fr.messagerie.unifiee.Conversation
@@ -166,6 +167,11 @@ fun actionsConversation(e: Etat, c: Conversation): List<Action> = buildList {
     // Anti-spam local : rien n'est signalé à la messagerie
     if (e.estSpam(c)) add(Action("Ce n'est pas un spam", Icons.Outlined.VerifiedUser) { Moteur.marquerSpam(c, false) })
     else if (!c.estGroupe && c.messages.none { it.deMoi }) add(Action("Marquer comme spam", Icons.Outlined.Report) { Moteur.marquerSpam(c, true) })
+    // Quitter un groupe ou un canal : la passerelle (ou le relais pour Element) transmet le départ, après confirmation
+    val nature = Moteur.natureConnue(c)
+    if (Moteur.peutQuitter(c, nature)) add(Action(Moteur.libelleQuitter(nature), Icons.AutoMirrored.Outlined.ExitToApp,
+        confirmer = "Vous ne recevrez plus les messages de « ${c.nom} » et la conversation sera archivée dans Messagerie. " +
+            "Votre départ est transmis à ${c.source.libelle}.") { Moteur.quitterEnFond(c) })
     add(Action("Supprimer la conversation", Icons.Outlined.DeleteOutline,
         confirmer = "Supprimer « ${c.nom} » de Messagerie ? Les messages restent chez vos contacts et dans ${c.source.libelle}. " +
             "La conversation reviendra si un nouveau message arrive.") { Moteur.supprimerConversation(c) })

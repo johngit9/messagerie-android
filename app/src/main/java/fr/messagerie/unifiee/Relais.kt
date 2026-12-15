@@ -420,6 +420,15 @@ class Relais(private val cfg: Config) {
         if (r.code != 200) throw erreurDe(r, "impossible de refuser")
     }
 
+    /** Quitte un groupe Element — UNIQUEMENT après votre confirmation « Quitter le groupe ». */
+    fun quitter(salon: String) {
+        connecter()
+        val r = Http.requete("$base/quitter", "POST", jeton, JSONObject().put("salon", salon).toString(), 20_000)
+        if (r.code == 404 && runCatching { JSONObject(r.texte).has("erreur") }.getOrDefault(false).not())
+            throw Exception("le relais ne sait pas encore quitter un groupe (mettre à jour le relais)")
+        if (r.code != 200) throw erreurDe(r, "impossible de quitter le groupe")
+    }
+
     /** Invite quelqu'un dans un groupe Element existant — UNIQUEMENT après votre confirmation. */
     fun inviter(salon: String, utilisateur: String) {
         connecter()
