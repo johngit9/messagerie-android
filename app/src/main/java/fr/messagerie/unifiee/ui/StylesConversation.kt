@@ -46,6 +46,7 @@ data class StyleConv(
     val lecteurs: Boolean = false,           // pastilles des lecteurs sous le dernier message lu (Element)
     val vu: Boolean = false,                 // « Vu » avec la pastille du contact sous votre dernier message lu (LinkedIn)
     val barreActions: Boolean = false,       // appui long : réactions et actions dans une barre en bas (Signal)
+    val chronologie: Boolean = false,        // fil sans bulles façon Element : heure à gauche de chaque ligne, avatar + nom coloré en tête de bloc
 )
 
 /** Le style d'une conversation : celui de l'appli d'origine si l'interrupteur de la messagerie est activé. */
@@ -90,12 +91,14 @@ fun styleOrigine(s: Source, sombre: Boolean): StyleConv = when (s) {
             texteMoi = Color(0xFFE9E9E9), texteAutre = Color(0xFFE9E9E9), heure = Color(0xFFA0A0A0), plat = true, accuses = Accuses.AUCUN, saisie = Color(0xFF38434F), vu = true)
         else StyleConv(true, fond = Color.White, enTete = Color.White, enTeteTexte = Color(0xFF191919),
             texteMoi = Color(0xFF191919), texteAutre = Color(0xFF191919), heure = Color(0xFF666666), plat = true, accuses = Accuses.AUCUN, saisie = Color(0xFFF3F2EF), vu = true)
+    // Element (web et bureau) : pas de bulles, avatar rond + nom coloré en gras en tête de bloc,
+    // heure en petit à gauche de chaque ligne, réactions en pastilles bordées sous le message.
     Source.ELEMENT -> if (sombre) StyleConv(true, fond = Color(0xFF101317), enTete = Color(0xFF101317), enTeteTexte = Color(0xFFEBEEF2),
-            bulleMoi = Color(0xFF1F3A32), texteMoi = Color(0xFFEBEEF2), bulleAutre = Color(0xFF26282D), texteAutre = Color(0xFFEBEEF2),
-            heure = Color(0xFF9199A4), rayon = 12, luCouleur = Color(0xFF0DBD8C), saisie = Color(0xFF26282D), lecteurs = true)
+            texteMoi = Color(0xFFEBEEF2), texteAutre = Color(0xFFEBEEF2), heure = Color(0xFF9199A4), plat = true, chronologie = true,
+            accuses = Accuses.AUCUN, luCouleur = Color(0xFF129A78), saisie = Color(0xFF26282D), lecteurs = true)
         else StyleConv(true, fond = Color.White, enTete = Color.White, enTeteTexte = Color(0xFF1B1D22),
-            bulleMoi = Color(0xFFE3F5EE), texteMoi = Color(0xFF1B1D22), bulleAutre = Color(0xFFF0F2F5), texteAutre = Color(0xFF1B1D22),
-            heure = Color(0xFF656D77), rayon = 12, luCouleur = Color(0xFF0B6E4F), saisie = Color(0xFFF0F2F5), lecteurs = true)
+            texteMoi = Color(0xFF1B1D22), texteAutre = Color(0xFF1B1D22), heure = Color(0xFF656D77), plat = true, chronologie = true,
+            accuses = Accuses.AUCUN, luCouleur = Color(0xFF007A61), saisie = Color(0xFFF0F2F5), lecteurs = true)
     Source.TEAMS -> if (sombre) StyleConv(true, fond = Color(0xFF1F1F1F), enTete = Color(0xFF292929), enTeteTexte = Color.White,
             bulleMoi = Color(0xFF2F2F4A), texteMoi = Color.White, bulleAutre = Color(0xFF292929), texteAutre = Color.White,
             heure = Color(0xFFADADAD), rayon = 6, cartes = true, accuses = Accuses.AUCUN)
@@ -118,4 +121,20 @@ fun Modifier.fondConversation(st: StyleConv): Modifier = if (st.fond == null && 
             y += pas; ligne++
         }
     }
+}
+
+/**
+ * Couleurs des noms et avatars façon Element (palette « decorative » du système Compound) :
+ * (texte, fond) choisis d'après le nom, comme Element le fait d'après l'identifiant.
+ */
+fun couleursElement(nom: String, sombre: Boolean): Pair<Color, Color> {
+    val i = nom.sumOf { it.code } % 6
+    return if (sombre) listOf(
+        0xFF56C02C to 0xFF002600, 0xFF21BACD to 0xFF001B4E, 0xFFD991DE to 0xFF37004E,
+        0xFFAD9CFE to 0xFF22006A, 0xFFFE84A2 to 0xFF450018, 0xFFF6913D to 0xFF470000,
+    )[i].let { Color(it.first) to Color(it.second) }
+    else listOf(
+        0xFF005F00 to 0xFFE0F8D9, 0xFF00548C to 0xFFE3F5F8, 0xFF822198 to 0xFFFAEEFB,
+        0xFF5D26CD to 0xFFF1EFFF, 0xFF9F0850 to 0xFFFFECF0, 0xFF9B2200 to 0xFFFFEFE4,
+    )[i].let { Color(it.first) to Color(it.second) }
 }

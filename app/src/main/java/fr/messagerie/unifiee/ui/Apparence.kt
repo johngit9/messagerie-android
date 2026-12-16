@@ -581,6 +581,6 @@ private fun resumeStyle(s: Source) = when (s) {
     Source.SIGNAL -> "Bulles bleues, accusés en cercles, barre d'actions"
     Source.SMS -> "Bulles Material, « Lu » sous le message"
     Source.LINKEDIN -> "Fil sans bulles, photo et nom, « Vu »"
-    Source.ELEMENT -> "Bulles discrètes, lecteurs à droite"
+    Source.ELEMENT -> "Sans bulles, heure à gauche, nom coloré"
     Source.TEAMS -> "Cartes avec nom et heure"
 }
