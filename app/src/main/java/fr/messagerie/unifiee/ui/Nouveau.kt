@@ -156,7 +156,7 @@ fun EcranNouveau(e: Etat, retour: () -> Unit, ouvrir: (String) -> Unit) {
         portee.launch {
             val (cle, texte) = Moteur.creerGroupe(s, nom, membres)
             enCours = false
-            if (cle != null) ouvrir(cle) else resultat = texte
+            if (cle != null) { SaisieDemandee.demander(cle); ouvrir(cle) } else resultat = texte
         }
     }
     fun demarrerElement(p: fr.messagerie.unifiee.Relais.Personne) {
@@ -164,7 +164,7 @@ fun EcranNouveau(e: Etat, retour: () -> Unit, ouvrir: (String) -> Unit) {
         portee.launch {
             val (cle, texte) = Moteur.nouvelleDiscussionElement(p)
             enCours = false
-            if (cle != null) ouvrir(cle) else resultat = texte
+            if (cle != null) { SaisieDemandee.demander(cle); ouvrir(cle) } else resultat = texte
         }
     }
     fun demarrer(s: Source, ident: String) {
@@ -172,7 +172,7 @@ fun EcranNouveau(e: Etat, retour: () -> Unit, ouvrir: (String) -> Unit) {
         portee.launch {
             val (cle, texte) = Moteur.nouvelleDiscussion(s, ident)
             enCours = false
-            if (cle != null) ouvrir(cle) else resultat = texte
+            if (cle != null) { SaisieDemandee.demander(cle); ouvrir(cle) } else resultat = texte
         }
     }
 
