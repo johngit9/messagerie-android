@@ -1802,8 +1802,10 @@ private fun analyserTexte(brut: String, html: String?): TexteMessage {
     return TexteMessage(texte, liens, lu?.passages.orEmpty())
 }
 
-/** Ouvre une adresse : appel Jitsi dans l'appli, sinon l'appli qui la gère (navigateur, LinkedIn…). */
+/** Ouvre une adresse : appel Jitsi ou lien Telegram dans l'appli, sinon l'appli qui la gère (navigateur, LinkedIn…). */
 private fun ouvrirUrl(ctx: Context, url: String) {
+    // Lien Telegram (t.me…) : ouvert dans Messagerie (réglage de la page Telegram), sinon dans l'appli Telegram
+    if (fr.messagerie.unifiee.LiensTelegram.prendre(ctx, url)) return
     val uri = android.net.Uri.parse(url)
     val hote = uri.host
     if (hote != null && (hote == "meet.jit.si" || hote == runCatching { android.net.Uri.parse(Moteur.cfg.jitsi).host }.getOrNull())) {

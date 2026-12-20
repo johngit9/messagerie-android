@@ -1168,11 +1168,34 @@ private fun PageSource(e: Etat, s: Source, maj: () -> Unit) {
             cfg.definirCouleur(s, c); maj()
         }
     }
+    if (s == Source.TELEGRAM) Section("Liens t.me", aide = "Liens vers une personne, un robot, un canal ou un groupe Telegram. " +
+        "Un canal ou un groupe n'est rejoint qu'après votre confirmation.") {
+        var ici by remember { mutableStateOf(cfg.liensTelegramIci) }
+        Interrupteur("Ouvrir les liens Telegram dans Messagerie", ici, "Sinon, ils s'ouvrent dans l'appli Telegram.") { ici = it; cfg.liensTelegramIci = it }
+        if (ici) {
+            Explication("Pour les liens touchés dans les autres applis (navigateur, mails…) : dans « Ouvrir par défaut », " +
+                "ajoutez les liens t.me à Messagerie. Si Telegram les garde, retirez-les d'abord dans les réglages de Telegram.")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (android.os.Build.VERSION.SDK_INT >= 31) TextButton(onClick = { ouvrirParDefaut(ctx, ctx.packageName) }) { Text("Réglages de Messagerie") }
+                TextButton(onClick = { ouvrirParDefaut(ctx, fr.messagerie.unifiee.LiensTelegram.PAQUET_TELEGRAM) }) { Text("Réglages de Telegram") }
+            }
+        }
+    }
     BlocConnexion(e, s)
     Section("Réception") {
         e.statistiques[s]?.let { Text("${it.first} conversations · ${it.second} messages archivés", fontSize = 13.sp) }
         BlocLatence(s, e.derniereActualisation)
     }
+}
+
+/** Page « Ouvrir par défaut » d'une appli (Android 12+), sinon sa fiche dans les réglages d'Android. */
+private fun ouvrirParDefaut(ctx: android.content.Context, paquet: String) {
+    val uri = android.net.Uri.parse("package:$paquet")
+    val nt = android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+    val parDefaut = if (android.os.Build.VERSION.SDK_INT >= 31)
+        android.content.Intent(android.provider.Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS, uri).addFlags(nt) else null
+    if (parDefaut != null && runCatching { ctx.startActivity(parDefaut) }.isSuccess) return
+    runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, uri).addFlags(nt)) }
 }
 
 /** Puces à choix unique sur des valeurs texte (aucune choisie si valeur = null). */
