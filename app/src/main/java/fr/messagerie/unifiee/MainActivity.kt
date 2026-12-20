@@ -59,6 +59,7 @@ open class MainActivity : ComponentActivity() {
         lireMessage(intent)
         lireRaccourci(intent)
         lirePartage(intent)
+        lireLien(intent)
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
@@ -80,6 +81,16 @@ open class MainActivity : ComponentActivity() {
         lireMessage(intent)
         lireRaccourci(intent)
         lirePartage(intent)
+        lireLien(intent)
+    }
+
+    /** Lien t.me / tg:// reçu d'une autre appli : ouvert dans Messagerie (adresse retirée pour ne pas le rejouer). */
+    private fun lireLien(i: Intent?) {
+        if (i?.action != Intent.ACTION_VIEW) return
+        val url = i.dataString ?: return
+        if (!LiensTelegram.estTelegram(Uri.parse(url))) return
+        i.data = null
+        LiensTelegram.prendre(this, url)
     }
 
     /**
@@ -259,6 +270,9 @@ private fun Racine(cleDemandee: androidx.compose.runtime.MutableState<String?>) 
             cleDemandee.value = null
         }
     }
+
+    // Lien Telegram touché ou reçu : avancement, confirmation éventuelle, puis la conversation
+    fr.messagerie.unifiee.ui.DialogueLienTelegram(ouvrir = { cleDemandee.value = it })
 
     NavHost(
         navController = nav, startDestination = depart,

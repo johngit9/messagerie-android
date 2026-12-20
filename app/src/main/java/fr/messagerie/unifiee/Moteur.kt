@@ -1172,37 +1172,122 @@ object Moteur {
         if (!cfg.matrixConfigure || s !in sourcesNouvelleDiscussion) return@withContext null to "impossible pour ${s.libelle}"
         try {
             val m = Matrix(cfg); m.connecter()
-            val (robot, gestion) = salonRobot(m, s) ?: return@withContext null to "robot de la passerelle ${s.libelle} introuvable"
-            val depuis = System.currentTimeMillis()
-            m.envoyerContenu(gestion, org.json.JSONObject().put("msgtype", "m.text").put("body", "start-chat ${ident.trim()}"))
-            // Réponse du robot : un lien vers le salon créé (ou une erreur)
-            var salon: String? = null; var reponse: String? = null
-            repeat(15) {
-                if (salon != null || reponse != null) return@repeat
-                delay(1500)
-                val r = runCatching { m.get("/_matrix/client/v3/rooms/${Http.enc(gestion)}/messages?dir=b&limit=10") }.getOrNull() ?: return@repeat
-                val ev = r.optJSONArray("chunk")?.objets()?.firstOrNull {
-                    it.optString("sender") == robot && it.optString("type") == "m.room.message" && (it.ts("origin_server_ts") ?: 0) >= depuis - 5_000
-                } ?: return@repeat
-                val ct = ev.optJSONObject("content")
-                val tout = ct?.optString("body").orEmpty() + " " + ct?.optString("formatted_body").orEmpty()
-                salon = Regex("""![A-Za-z0-9._=\-]+:[A-Za-z0-9.\-]+(:\d+)?""").find(runCatching { java.net.URLDecoder.decode(tout, "UTF-8") }.getOrDefault(tout))?.value
-                reponse = ct?.optString("body")?.lines()?.firstOrNull { it.isNotBlank() }?.take(200)
-            }
-            val id = salon ?: return@withContext null to (reponse?.let { "Réponse de la passerelle : $it" } ?: "pas de réponse de la passerelle ${s.libelle}")
-            runCatching { m.rejoindre(id) }
-            actualiser(relancerSiOccupe = true)
-            // Conversation correspondante (WhatsApp : via la correspondance du relais)
-            repeat(6) {
-                val e = _etat.value
-                val jid = if (s == Source.WHATSAPP) e.salonsWhatsApp.entries.firstOrNull { it.value == id }?.key else id
-                e.conversations.firstOrNull { it.source == s && it.jid == jid }?.let { return@withContext it.cle to "Discussion ouverte" }
-                delay(2500)
-                if (s == Source.WHATSAPP) runCatching { Relais(cfg).salonsWhatsApp() }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { memoriserSalonsWhatsApp(it) }
-                actualiser(relancerSiOccupe = true)
-            }
-            null to "Discussion créée : elle apparaîtra dans la liste après votre premier message ou à la prochaine synchronisation"
+            val r = commandeRobot(m, s, "start-chat ${ident.trim()}") ?: return@withContext null to "robot de la passerelle ${s.libelle} introuvable"
+            val id = r.salon ?: return@withContext null to (r.premiereLigne?.let { "Réponse de la passerelle : $it" } ?: "pas de réponse de la passerelle ${s.libelle}")
+            conversationDuSalon(m, s, id)?.let { it to "Discussion ouverte" }
+                ?: (null to "Discussion créée : elle apparaîtra dans la liste après votre premier message ou à la prochaine synchronisation")
         } catch (e: Exception) { null to (e.message ?: e.toString()) }
+    }
+
+    /** Réponse du robot d'une passerelle à une commande : salon cité (lien vers le salon créé) et texte. */
+    private class ReponseRobot(val salon: String?, val texte: String?) {
+        val premiereLigne get() = texte?.lines()?.firstOrNull { it.isNotBlank() }?.take(200)
+    }
+
+    /**
+     * Envoie une commande au robot de la passerelle (salon de gestion de VOTRE serveur) et attend sa réponse (≈ 20 s).
+     * Null si le robot est introuvable.
+     */
+    private suspend fun commandeRobot(m: Matrix, s: Source, commande: String): ReponseRobot? {
+        val (robot, gestion) = salonRobot(m, s) ?: return null
+        val depuis = System.currentTimeMillis()
+        m.envoyerContenu(gestion, org.json.JSONObject().put("msgtype", "m.text").put("body", commande))
+        repeat(15) {
+            delay(1500)
+            val r = runCatching { m.get("/_matrix/client/v3/rooms/${Http.enc(gestion)}/messages?dir=b&limit=10") }.getOrNull() ?: return@repeat
+            val ev = r.optJSONArray("chunk")?.objets()?.firstOrNull {
+                it.optString("sender") == robot && it.optString("type") == "m.room.message" && (it.ts("origin_server_ts") ?: 0) >= depuis - 5_000
+            } ?: return@repeat
+            val ct = ev.optJSONObject("content")
+            val tout = ct?.optString("body").orEmpty() + " " + ct?.optString("formatted_body").orEmpty()
+            val salon = Regex("""![A-Za-z0-9._=\-]+:[A-Za-z0-9.\-]+(:\d+)?""").find(runCatching { java.net.URLDecoder.decode(tout, "UTF-8") }.getOrDefault(tout))?.value
+            return ReponseRobot(salon, ct?.optString("body"))
+        }
+        return ReponseRobot(null, null)
+    }
+
+    /** Rejoint le salon créé par la passerelle et attend qu'il apparaisse dans la liste (≈ 15 s) : clé de la conversation. */
+    private suspend fun conversationDuSalon(m: Matrix, s: Source, id: String): String? {
+        runCatching { m.rejoindre(id) }
+        actualiser(relancerSiOccupe = true)
+        // Conversation correspondante (WhatsApp : via la correspondance du relais)
+        repeat(6) {
+            val e = _etat.value
+            val jid = if (s == Source.WHATSAPP) e.salonsWhatsApp.entries.firstOrNull { it.value == id }?.key else id
+            e.conversations.firstOrNull { it.source == s && it.jid == jid }?.let { return it.cle }
+            delay(2500)
+            if (s == Source.WHATSAPP) runCatching { Relais(cfg).salonsWhatsApp() }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { memoriserSalonsWhatsApp(it) }
+            actualiser(relancerSiOccupe = true)
+        }
+        return null
+    }
+
+    // MARK: Liens Telegram (t.me) ouverts dans Messagerie
+
+    /** Résultat de l'ouverture d'un lien Telegram. */
+    sealed class OuvertureTelegram {
+        data class Ouverte(val cle: String) : OuvertureTelegram()
+        /** Canal ou groupe : à rejoindre, seulement après votre confirmation. */
+        data object ARejoindre : OuvertureTelegram()
+        data class Echec(val message: String) : OuvertureTelegram()
+    }
+
+    /**
+     * Ouvre la discussion désignée par un lien t.me. Personne ou robot : « start-chat » (reprend la discussion
+     * existante, rien n'est envoyé au contact). Canal, groupe ou invitation : « join », UNIQUEMENT si `rejoindre`
+     * (confirmé par l'utilisateur) ; si vous en êtes déjà membre, la passerelle ne fait que le dire.
+     */
+    suspend fun ouvrirLienTelegram(c: LiensTelegram.Cible, rejoindre: Boolean): OuvertureTelegram = withContext(Dispatchers.IO) {
+        if (!cfg.matrixConfigure) return@withContext OuvertureTelegram.Echec("serveur Matrix non configuré")
+        try {
+            val m = Matrix(cfg); m.connecter()
+            val introuvable = OuvertureTelegram.Echec("robot de la passerelle Telegram introuvable")
+            if (c is LiensTelegram.Cible.Nom && !rejoindre) {
+                val r = commandeRobot(m, Source.TELEGRAM, "start-chat ${c.nom}") ?: return@withContext introuvable
+                r.salon?.let { id ->
+                    return@withContext conversationDuSalon(m, Source.TELEGRAM, id)?.let { OuvertureTelegram.Ouverte(it) }
+                        ?: OuvertureTelegram.Echec("Discussion ouverte sur le serveur : elle apparaîtra dans la liste à la prochaine synchronisation.")
+                }
+                val t = r.texte.orEmpty()
+                return@withContext when {
+                    // Pas une personne : canal ou groupe public (la passerelle répond « unexpected peer type: *tg.PeerChannel »)
+                    "PeerChannel" in t || "PeerChat" in t || "peer type" in t -> OuvertureTelegram.ARejoindre
+                    t.isBlank() -> OuvertureTelegram.Echec("pas de réponse de la passerelle Telegram")
+                    "not found" in t.lowercase() || "USERNAME_NOT_OCCUPIED" in t -> OuvertureTelegram.Echec("@${c.nom} n'existe pas sur Telegram.")
+                    else -> OuvertureTelegram.Echec("Réponse de la passerelle : ${r.premiereLigne}")
+                }
+            }
+            if (!rejoindre) return@withContext OuvertureTelegram.ARejoindre
+            val lien = when (c) { is LiensTelegram.Cible.Nom -> "https://t.me/${c.nom}"; is LiensTelegram.Cible.Invitation -> c.lien }
+            val r = commandeRobot(m, Source.TELEGRAM, "join $lien") ?: return@withContext introuvable
+            val t = r.texte.orEmpty()
+            // « Successfully joined Nom » ou « You're already a member of Nom »
+            val nom = Regex("""(?:Successfully joined|already a member of)\s+(.+)""").find(t)?.groupValues?.get(1)?.trim()
+                ?.let { androidx.core.text.HtmlCompat.fromHtml(it, androidx.core.text.HtmlCompat.FROM_HTML_MODE_LEGACY).toString().trim() }
+            when {
+                nom != null -> {
+                    r.salon?.let { id -> conversationDuSalon(m, Source.TELEGRAM, id)?.let { return@withContext OuvertureTelegram.Ouverte(it) } }
+                    conversationNommee(Source.TELEGRAM, nom)?.let { OuvertureTelegram.Ouverte(it) }
+                        ?: OuvertureTelegram.Echec("« $nom » rejoint : il apparaîtra dans la liste à la prochaine synchronisation.")
+                }
+                "ALREADY_PARTICIPANT" in t -> OuvertureTelegram.Echec("Vous en êtes déjà membre : retrouvez-le dans la liste Telegram.")
+                "expired" in t.lowercase() -> OuvertureTelegram.Echec("Ce lien d'invitation a expiré.")
+                "Invalid invite" in t -> OuvertureTelegram.Echec("Ce lien d'invitation n'est pas valable.")
+                "native Telegram app" in t -> OuvertureTelegram.Echec("Ce groupe demande de passer par l'appli Telegram pour le rejoindre.")
+                t.isBlank() -> OuvertureTelegram.Echec("pas de réponse de la passerelle Telegram")
+                else -> OuvertureTelegram.Echec("Réponse de la passerelle : ${r.premiereLigne}")
+            }
+        } catch (e: Exception) { OuvertureTelegram.Echec(e.message ?: e.toString()) }
+    }
+
+    /** Conversation d'une messagerie portant ce nom (attend qu'elle apparaisse, ≈ 15 s). */
+    private suspend fun conversationNommee(s: Source, nom: String): String? {
+        val n = nom.trim().lowercase()
+        repeat(7) { i ->
+            if (i > 0) { delay(2500); actualiser(relancerSiOccupe = true) }
+            _etat.value.conversations.firstOrNull { it.source == s && it.nom.trim().lowercase() == n }?.let { return it.cle }
+        }
+        return null
     }
 
     /** Garde la correspondance salon Matrix → discussion WhatsApp (aussi dans l'archive, pour envoyer dès l'ouverture). */

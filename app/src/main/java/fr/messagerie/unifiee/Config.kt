@@ -28,6 +28,8 @@ class Config(context: Context) {
     // Service Teams (lecture seule), même jeton que le relais
     var teamsUrls: String get() = s("teams.urls"); set(v) = set("teams.urls", v)
     var afficherTeams: Boolean get() = p.getBoolean("teams", true); set(v) = p.edit().putBoolean("teams", v).apply()
+    /** Liens t.me (Telegram) ouverts dans Messagerie plutôt que dans l'appli Telegram. */
+    var liensTelegramIci: Boolean get() = p.getBoolean("liensTelegram", true); set(v) = p.edit().putBoolean("liensTelegram", v).apply()
     /** Adresses du service Teams : celles saisies, sinon les hôtes du relais sur le port 8789. */
     val teamsAdresses: List<String>
         get() = liste(teamsUrls).ifEmpty {
