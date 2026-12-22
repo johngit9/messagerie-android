@@ -61,9 +61,15 @@ object Transcripteur {
      * Le texte est ensuite remis en forme (majuscules, points, paragraphes) ; l'IA (Ollama, sur votre serveur)
      * corrige la ponctuation si elle est configurée, sans changer les mots.
      */
-    suspend fun transcrire(m: Message, avancement: (String) -> Unit = {}): String = unAlaFois.withLock {
+    suspend fun transcrire(m: Message, avancement: (String) -> Unit = {}): String =
+        transcrireFichier(Moteur.fichierMedia(m), avancement)
+
+    /**
+     * Texte d'un fichier son : vocal reçu, ou dictée enregistrée dans la zone d'écriture
+     * (« Texte » : la voix devient du texte à relire avant l'envoi).
+     */
+    suspend fun transcrireFichier(fichier: File, avancement: (String) -> Unit = {}): String = unAlaFois.withLock {
         if (Build.VERSION.SDK_INT < 33) throw IllegalStateException("il faut Android 13 ou plus")
-        val fichier = Moteur.fichierMedia(m)
         // Toujours 16 kHz mono 16 bits : le format natif de la reconnaissance (les vocaux arrivent souvent en 48 kHz)
         val pcm = withContext(Dispatchers.IO) { decoder(fichier) }
         try {
