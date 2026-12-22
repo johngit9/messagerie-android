@@ -2,7 +2,7 @@ package fr.messagerie.unifiee
 
 /**
  * Mise en forme du texte, avec des marques écrites dans le message (comme WhatsApp et Signal) :
- * *gras*, _italique_, __souligné__, ~barré~, `code`, ```bloc de code```, « > » citation, « - » liste à puces,
+ * *gras*, _italique_, __souligné__, ~barré~, ||masqué||, `code`, ```bloc de code```, « > » citation, « - » liste à puces,
  * « 1. » liste numérotée, [texte](adresse) lien.
  * À l'envoi, ces marques deviennent du HTML Matrix (formatted_body) que les passerelles traduisent
  * pour chaque messagerie. À la réception, le HTML des passerelles est affiché avec ses styles.
@@ -12,6 +12,7 @@ object MiseEnForme {
     private val SOULIGNE = Regex("""(?<![\w_])__(?=[^\s_])([^_\n]+?)(?<=[^\s_])__(?![\w_])""")
     private val ITALIQUE = Regex("""(?<![\w_])_(?=[^\s_])([^_\n]+?)(?<=[^\s_])_(?![\w_])""")
     private val BARRE = Regex("""(?<![\w~])~(?=\S)([^~\n]+?)(?<=\S)~(?![\w~])""")
+    private val MASQUE = Regex("""\|\|(?=\S)([^|\n]+?)(?<=\S)\|\|""")
     private val CODE = Regex("""`([^`\n]+)`""")
     private val BLOC = Regex("""(?s)```\n?(.+?)\n?```""")
     private val LIEN = Regex("""\[([^\]\n]+)]\(((?:https?://|mailto:|tel:)[^\s)]+)\)""")
@@ -21,7 +22,7 @@ object MiseEnForme {
 
     /** Mises en forme proposées par la barre (dans l'ordre d'affichage). */
     enum class Action(val libelle: String) {
-        GRAS("Gras"), ITALIQUE("Italique"), SOULIGNE("Souligné"), BARRE("Barré"), CODE("Code"),
+        GRAS("Gras"), ITALIQUE("Italique"), SOULIGNE("Souligné"), BARRE("Barré"), MASQUE("Texte masqué"), CODE("Code"),
         BLOC("Bloc de code"), CITATION("Citation"), PUCES("Liste à puces"), NUMEROS("Liste numérotée"), LIEN("Lien")
     }
 
@@ -33,14 +34,14 @@ object MiseEnForme {
         Source.TELEGRAM, Source.ELEMENT -> Action.entries
         Source.WHATSAPP -> listOf(Action.GRAS, Action.ITALIQUE, Action.BARRE, Action.CODE, Action.BLOC,
             Action.CITATION, Action.PUCES, Action.NUMEROS)
-        Source.SIGNAL -> listOf(Action.GRAS, Action.ITALIQUE, Action.BARRE, Action.CODE, Action.BLOC,
-            Action.PUCES, Action.NUMEROS)
+        Source.SIGNAL -> listOf(Action.GRAS, Action.ITALIQUE, Action.BARRE, Action.MASQUE, Action.CODE, Action.BLOC,
+            Action.CITATION, Action.PUCES, Action.NUMEROS)
         Source.SMS, Source.LINKEDIN, Source.TEAMS -> emptyList()
     }
 
     fun possible(source: Source) = actions(source).isNotEmpty()
 
-    fun aDesMarques(t: String) = listOf(GRAS, SOULIGNE, ITALIQUE, BARRE, CODE, BLOC, LIEN).any { it.containsMatchIn(t) } ||
+    fun aDesMarques(t: String) = listOf(GRAS, SOULIGNE, ITALIQUE, BARRE, MASQUE, CODE, BLOC, LIEN).any { it.containsMatchIn(t) } ||
         t.lineSequence().any { CITATION.containsMatchIn(it) || PUCE.containsMatchIn(it) || NUMERO.containsMatchIn(it) }
 
     /** HTML Matrix à envoyer pour cette messagerie, ou null (texte seul, ou aucune marque). */
@@ -117,6 +118,54 @@ object MiseEnForme {
         .replace(SOULIGNE) { "<u>" + it.groupValues[1] + "</u>" }
         .replace(ITALIQUE) { "<em>" + it.groupValues[1] + "</em>" }
         .replace(BARRE) { "<del>" + it.groupValues[1] + "</del>" }
+        .replace(MASQUE) { "<span data-mx-spoiler>" + it.groupValues[1] + "</span>" }
+
+    /**
+     * Texte sans les marques (champ body : notifications des destinataires, appareils sans mise en forme).
+     * Les débuts de ligne des citations et des listes restent, ils se lisent bien en texte simple.
+     */
+    fun texteSimple(t: String): String {
+        // Code mis de côté : ses * _ ~ restent tels quels
+        val codes = ArrayList<String>()
+        val r = t.replace(BLOC) { codes += it.groupValues[1]; "\u0000" + (codes.size - 1) + "\u0000" }
+            .replace(CODE) { codes += it.groupValues[1]; "\u0000" + (codes.size - 1) + "\u0000" }
+            .replace(LIEN) { it.groupValues[1] + " (" + it.groupValues[2] + ")" }
+            .replace(GRAS) { it.groupValues[1] }
+            .replace(SOULIGNE) { it.groupValues[1] }
+            .replace(ITALIQUE) { it.groupValues[1] }
+            .replace(BARRE) { it.groupValues[1] }
+            .replace(MASQUE) { it.groupValues[1] }
+        return r.replace(Regex("\u0000(\\d+)\u0000")) { codes[it.groupValues[1].toInt()] }
+    }
+
+    /** HTML d'un message (le vôtre, à modifier) → texte avec les marques, pour la saisie. */
+    fun versMarques(html: String): String {
+        var t = html.replace(Regex("(?s)<mx-reply>.*?</mx-reply>"), "").replace(Regex("[\r\n]+(?=<)"), "")
+        t = t.replace(Regex("(?is)<pre[^>]*>\\s*(?:<code[^>]*>)?(.*?)(?:</code>)?\\s*</pre>")) { "\u0002```\n" + it.groupValues[1].trim('\n') + "\n```\u0002" }
+        t = t.replace(Regex("(?is)<blockquote[^>]*>(.*?)</blockquote>")) { r ->
+            "\u0002" + r.groupValues[1].split(Regex("(?i)<br\\s*/?>|\n")).filter { it.isNotBlank() }.joinToString("\n") { "> " + it.trim() } + "\u0002"
+        }
+        t = t.replace(Regex("(?is)<ol([^>]*)>(.*?)</ol>")) { r ->
+            var n = Regex("""start\s*=\s*"?(\d+)""").find(r.groupValues[1])?.groupValues?.get(1)?.toIntOrNull() ?: 1
+            "\u0002" + Regex("(?is)<li[^>]*>(.*?)</li>").findAll(r.groupValues[2]).joinToString("\n") { (n++).toString() + ". " + it.groupValues[1].trim() } + "\u0002"
+        }
+        t = t.replace(Regex("(?is)<ul[^>]*>(.*?)</ul>")) { r ->
+            "\u0002" + Regex("(?is)<li[^>]*>(.*?)</li>").findAll(r.groupValues[1]).joinToString("\n") { "- " + it.groupValues[1].trim() } + "\u0002"
+        }
+        t = t.replace(Regex("(?is)<a\\s[^>]*href=\"([^\"]*)\"[^>]*>(.*?)</a>")) { r ->
+            val url = r.groupValues[1]
+            if (url.startsWith("https://matrix.to/")) r.groupValues[2] else "[" + r.groupValues[2] + "](" + url + ")"
+        }
+        t = t.replace(Regex("(?is)<span[^>]*data-mx-spoiler[^>]*>(.*?)</span>"), "||$1||")
+            .replace(Regex("(?i)</?(strong|b)>"), "*").replace(Regex("(?i)</?(em|i)>"), "_")
+            .replace(Regex("(?i)</?(u|ins)>"), "__").replace(Regex("(?i)</?(del|s|strike)>"), "~")
+            .replace(Regex("(?i)</?code[^>]*>"), "`")
+            .replace(Regex("(?i)<br\\s*/?>"), "\n").replace(Regex("(?i)</p>\\s*<p[^>]*>"), "\n\n")
+            .replace(Regex("<[^>]+>"), "")
+        t = t.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&nbsp;", " ").replace("&amp;", "&")
+        // Limites des blocs (citations, listes, code) : un seul retour à la ligne
+        return t.replace(Regex("\n?\u0002+\n?"), "\n").replace(Regex("\n{3,}"), "\n\n").trim('\n')
+    }
 
     // MARK: Barre de mise en forme de la saisie
 
@@ -128,6 +177,7 @@ object MiseEnForme {
         Action.ITALIQUE -> "_" to "_"
         Action.SOULIGNE -> "__" to "__"
         Action.BARRE -> "~" to "~"
+        Action.MASQUE -> "||" to "||"
         Action.CODE -> "`" to "`"
         else -> "" to ""
     }
@@ -222,7 +272,7 @@ object MiseEnForme {
         }
         val codes = CODE.findAll(t).filterNot { dansBloc(it.range.first) }.map { it.range }.toList()
         fun dansCode(i: Int) = dansBloc(i) || codes.any { i in it }
-        for ((re, st) in listOf(CODE to Style.CODE, GRAS to Style.GRAS, SOULIGNE to Style.SOULIGNE, ITALIQUE to Style.ITALIQUE, BARRE to Style.BARRE)) {
+        for ((re, st) in listOf(CODE to Style.CODE, GRAS to Style.GRAS, SOULIGNE to Style.SOULIGNE, ITALIQUE to Style.ITALIQUE, BARRE to Style.BARRE, MASQUE to Style.MASQUE)) {
             for (m in re.findAll(t)) {
                 if (dansBloc(m.range.first) || (re != CODE && dansCode(m.range.first))) continue
                 val g = m.groups[1]!!.range
@@ -242,7 +292,7 @@ object MiseEnForme {
     }
 
     /** Style d'un passage du texte affiché. */
-    enum class Style { GRAS, ITALIQUE, SOULIGNE, BARRE, CODE, CITATION }
+    enum class Style { GRAS, ITALIQUE, SOULIGNE, BARRE, CODE, CITATION, MASQUE }
     data class Passage(val debut: Int, val fin: Int, val style: Style)
     /** HTML lu : texte affichable, passages stylés, liens (<a href>). */
     data class Lu(val texte: String, val passages: List<Passage>, val liens: List<Liens.Lien>)
@@ -257,6 +307,8 @@ object MiseEnForme {
             .replace(Regex("(?i)<pre[^>]*>"), "<tt>").replace(Regex("(?i)</pre>"), "</tt><br>")
             .replace(Regex("(?i)<(/?)s>"), "<$1strike>").replace(Regex("(?i)<(/?)del>"), "<$1strike>")
             .replace(Regex("(?i)<(/?)ins>"), "<$1u>")
+            // Texte masqué (spoiler) : repéré par un fond, caché à l'affichage jusqu'au toucher
+            .replace(Regex("(?is)<span[^>]*data-mx-spoiler[^>]*>(.*?)</span>"), "<span style=\"background-color:#7F7F7F\">$1</span>")
         val sp = runCatching { android.text.Html.fromHtml(prepare, android.text.Html.FROM_HTML_MODE_COMPACT) }.getOrNull() ?: return null
         val texte = sp.toString().trimEnd()
         val passages = ArrayList<Passage>()
@@ -276,6 +328,7 @@ object MiseEnForme {
                     else -> null
                 }
                 is android.text.style.UnderlineSpan -> Style.SOULIGNE
+                is android.text.style.BackgroundColorSpan -> Style.MASQUE
                 is android.text.style.StrikethroughSpan -> Style.BARRE
                 is android.text.style.TypefaceSpan -> if (o.family == "monospace") Style.CODE else null
                 is android.text.style.QuoteSpan -> Style.CITATION

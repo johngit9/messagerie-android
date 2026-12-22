@@ -827,8 +827,9 @@ object Moteur {
                 else -> Matrix(cfg).envoyer(c.jid, t, idCite, mentions, formater = MiseEnForme.possible(c.source), fil = idFil, dernierDuFil = idDernier)
             }
             // Mise en forme affichée tout de suite dans votre bulle (avant le retour du serveur)
-            afficherEnvoye(c, eid, t, extra = Extra.de("cite" to cite?.cle, "fil" to fil?.takeIf { idFil != null },
-                "html" to MiseEnForme.htmlPour(t, c.source)))
+            val htmlEnvoye = MiseEnForme.htmlPour(t, c.source)
+            afficherEnvoye(c, eid, if (htmlEnvoye != null) MiseEnForme.texteSimple(t) else t, extra = Extra.de("cite" to cite?.cle, "fil" to fil?.takeIf { idFil != null },
+                "html" to htmlEnvoye))
             null
         } catch (e: Exception) { e.message ?: e.toString() }
     }
@@ -1005,7 +1006,7 @@ object Moteur {
     suspend fun modifier(m: Message, texte: String, c: Conversation): String? = withContext(Dispatchers.IO) {
         val t = texte.trim()
         if (t.isEmpty()) return@withContext "message vide"
-        if (t == m.texte) return@withContext null
+        if (t == m.texte || (m.html != null && t == MiseEnForme.versMarques(m.html!!))) return@withContext null
         if (!modifiable(m, c)) return@withContext "ce message ne peut plus être modifié"
         try {
             if (c.source == Source.ELEMENT) Relais(cfg).modifier(c.jid, m.cle.substringAfter(':'), t, MiseEnForme.htmlPour(t, Source.ELEMENT))
@@ -1013,7 +1014,9 @@ object Moteur {
                 val salon = salonPourEnvoi(c) ?: return@withContext "discussion introuvable sur le serveur"
                 Matrix(cfg).modifier(salon, m.cle.substringAfter(':'), t, formater = MiseEnForme.possible(c.source))
             }
-            archive.enregistrerMessages(listOf(m.copy(texte = t, extra = Extra.avec(Extra.avec(m.extra, "html", MiseEnForme.htmlPour(t, c.source)), "modifie", true))))
+            val html = MiseEnForme.htmlPour(t, c.source)
+            archive.enregistrerMessages(listOf(m.copy(texte = if (html != null) MiseEnForme.texteSimple(t) else t,
+                extra = Extra.avec(Extra.avec(m.extra, "html", html), "modifie", true))))
             recharger()
             null
         } catch (e: Exception) { e.message ?: e.toString() }

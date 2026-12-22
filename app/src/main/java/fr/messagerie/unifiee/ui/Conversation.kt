@@ -24,6 +24,7 @@ import androidx.compose.material.icons.outlined.FormatQuote
 import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
 import androidx.compose.material.icons.outlined.FormatListNumbered
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.IosShare
@@ -723,7 +724,9 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
                             reponsesFil = if (filOuvert == null) reponsesFils[l.m.cle] ?: 0 else 0,
                             ouvrirFil = { filOuvert = l.m.cle },
                             traduire = { afficher("Traduction…"); portee.launch { Moteur.traduire(l.m)?.let { afficher("Échec : $it") } } },
-                            modifier = if (Moteur.modifiable(l.m, c)) ({ enModification = l.m; reponseA = null; brouillon = l.m.texte }) else null) } } }
+                            modifier = if (Moteur.modifiable(l.m, c)) ({ enModification = l.m; reponseA = null
+                                // Message mis en forme : ses marques (*gras*…) reviennent dans la saisie
+                                brouillon = l.m.html?.let { fr.messagerie.unifiee.MiseEnForme.versMarques(it) } ?: l.m.texte }) else null) } } }
                     }
                 }
                 if (historique.size < total) item(key = "plus") {
@@ -1441,7 +1444,8 @@ private fun Bulle(
                 "video" -> VideoMessage(m, couleur, afficherMessage, appuiLong)
                 "fichier" -> FichierMessage(m, couleur, afficherMessage, appuiLong)
                 else -> {
-                    Text(texteAvecLiens(textes, couleur, ctx), color = couleur)
+                    var masquesVisibles by remember(m.cle) { mutableStateOf(false) }
+                    Text(texteAvecLiens(textes, couleur, ctx, masquesVisibles) { masquesVisibles = true }, color = couleur)
                     // Aperçu du premier lien (titre, description, image de la page)
                     // Contact connu : aperçu chargé tout de suite ; inconnu : domaine bien visible, aperçu seulement à la demande
                     textes.liens.firstOrNull { it.url.startsWith("http", ignoreCase = true) }?.let { ApercuLien(it.url, moi, couleur, LocalContactConnu.current) }
@@ -1867,6 +1871,7 @@ private fun styleDe(s: fr.messagerie.unifiee.MiseEnForme.Style, couleur: Color):
     fr.messagerie.unifiee.MiseEnForme.Style.CODE -> androidx.compose.ui.text.SpanStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
         background = couleur.copy(alpha = 0.12f))
     fr.messagerie.unifiee.MiseEnForme.Style.CITATION -> androidx.compose.ui.text.SpanStyle(fontStyle = FontStyle.Italic, color = couleur.copy(alpha = 0.75f))
+    fr.messagerie.unifiee.MiseEnForme.Style.MASQUE -> androidx.compose.ui.text.SpanStyle(background = couleur.copy(alpha = 0.18f))
 }
 
 /**
@@ -1885,6 +1890,7 @@ private fun BarreMiseEnForme(actions: List<fr.messagerie.unifiee.MiseEnForme.Act
                     fr.messagerie.unifiee.MiseEnForme.Action.ITALIQUE -> Icons.Outlined.FormatItalic
                     fr.messagerie.unifiee.MiseEnForme.Action.SOULIGNE -> Icons.Outlined.FormatUnderlined
                     fr.messagerie.unifiee.MiseEnForme.Action.BARRE -> Icons.Outlined.FormatStrikethrough
+                    fr.messagerie.unifiee.MiseEnForme.Action.MASQUE -> Icons.Outlined.VisibilityOff
                     fr.messagerie.unifiee.MiseEnForme.Action.CODE -> Icons.Outlined.Code
                     fr.messagerie.unifiee.MiseEnForme.Action.BLOC -> Icons.Outlined.DataObject
                     fr.messagerie.unifiee.MiseEnForme.Action.CITATION -> Icons.Outlined.FormatQuote
@@ -1900,10 +1906,18 @@ private fun BarreMiseEnForme(actions: List<fr.messagerie.unifiee.MiseEnForme.Act
 }
 
 /** Texte avec ses styles et ses liens cliquables (soulignés). */
-private fun texteAvecLiens(t: TexteMessage, couleur: Color, ctx: Context): androidx.compose.ui.text.AnnotatedString =
+private fun texteAvecLiens(t: TexteMessage, couleur: Color, ctx: Context, masquesVisibles: Boolean = true,
+                           reveler: () -> Unit = {}): androidx.compose.ui.text.AnnotatedString =
     androidx.compose.ui.text.buildAnnotatedString {
         append(t.texte)
-        for (p in t.passages) if (p.fin <= t.texte.length) addStyle(styleDe(p.style, couleur), p.debut, p.fin)
+        for (p in t.passages) {
+            if (p.fin > t.texte.length) continue
+            // Texte masqué : caché sous un pavé jusqu'au toucher
+            if (p.style == fr.messagerie.unifiee.MiseEnForme.Style.MASQUE && !masquesVisibles) {
+                addStyle(androidx.compose.ui.text.SpanStyle(color = Color.Transparent, background = couleur.copy(alpha = 0.45f)), p.debut, p.fin)
+                addLink(androidx.compose.ui.text.LinkAnnotation.Clickable("masque") { reveler() }, p.debut, p.fin)
+            } else addStyle(styleDe(p.style, couleur), p.debut, p.fin)
+        }
         val styleLien = androidx.compose.ui.text.TextLinkStyles(androidx.compose.ui.text.SpanStyle(color = couleur,
             textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline))
         for (l in t.liens) {

@@ -100,10 +100,13 @@ class Relais(private val cfg: Config) {
                 val cite = l.optString("reponse_a").takeIf { it.startsWith("$") }?.let { "Element:$it" }
                 val geo = l.optString("geo").takeIf { it.startsWith("geo:") }
                 val fil = l.optString("fil").takeIf { it.startsWith("$") }?.let { "Element:$it" }
+                // Mise en forme (formatted_body, sans <mx-reply>) si le relais la fournit
+                val html = l.optString("html").takeIf { it != "null" && it.contains('<') }
+                    ?.replace(Regex("(?s)<mx-reply>.*?</mx-reply>"), "")
                 lot.add(Message(cle, conv.cle, l.ts("ts") ?: 0, deMoi,
                     if (deMoi) "Vous" else l.optString("auteur").ifEmpty { "?" },
                     if (cite != null) sansCitation(l.optString("texte")) else l.optString("texte"), type, media, duree,
-                    Extra.de("cite" to cite, "geo" to geo, "fil" to fil)))
+                    Extra.de("cite" to cite, "geo" to geo, "fil" to fil, "html" to html)))
             }
             archive.enregistrerConversations(convs.values.toList())
             archive.enregistrerMessages(lot)
@@ -173,7 +176,7 @@ class Relais(private val cfg: Config) {
      */
     fun envoyer(salon: String, texte: String, reponseA: String?, html: String? = null): String {
         connecter()
-        val d = JSONObject().put("salon", salon).put("texte", texte)
+        val d = JSONObject().put("salon", salon).put("texte", if (html != null) MiseEnForme.texteSimple(texte) else texte)
         if (html != null) d.put("html", html)
         if (reponseA != null) d.put("reponse_a", reponseA)
         val r = Http.requete("$base/envoyer", "POST", jeton, d.toString(), 20_000)
@@ -203,7 +206,7 @@ class Relais(private val cfg: Config) {
     /** Modifie un de VOS messages texte Element (m.replace) — UNIQUEMENT sur « Enregistrer la modification ». */
     fun modifier(salon: String, eventId: String, texte: String, html: String? = null) {
         connecter()
-        val d = JSONObject().put("salon", salon).put("event_id", eventId).put("texte", texte)
+        val d = JSONObject().put("salon", salon).put("event_id", eventId).put("texte", if (html != null) MiseEnForme.texteSimple(texte) else texte)
         if (html != null) d.put("html", html)
         val r = Http.requete("$base/modifier", "POST", jeton, d.toString(), 20_000)
         when (r.code) {
