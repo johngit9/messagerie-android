@@ -68,20 +68,21 @@ class Matrix(private val cfg: Config) {
                 fil: String? = null, dernierDuFil: String? = null): String {
         connecter()
         val txn = "messagerie-" + UUID.randomUUID()
-        val contenu = JSONObject().put("msgtype", "m.text").put("body", texte)
-        // *gras*, _italique_, ~barré~, `code` : mis en forme pour la messagerie du contact
-        if (formater && MiseEnForme.aDesMarques(texte)) contenu.put("format", "org.matrix.custom.html")
-            .put("formatted_body", MiseEnForme.versHtml(android.text.TextUtils.htmlEncode(texte)).replace("\n", "<br>"))
+        val formate = formater && MiseEnForme.aDesMarques(texte)
+        // Avec mise en forme : body sans les marques (notifications), formatted_body en HTML
+        val contenu = JSONObject().put("msgtype", "m.text").put("body", if (formate) MiseEnForme.texteSimple(texte) else texte)
+        // *gras*, _italique_, ~barré~, `code`, citations, listes… : mis en forme pour la messagerie du contact
+        if (formate) contenu.put("format", "org.matrix.custom.html")
+            .put("formatted_body", MiseEnForme.versHtml(texte))
         // Mentions « @Nom » : lien vers le membre (la passerelle en fait une vraie mention @ dans WhatsApp, Telegram…)
         val presentes = mentions.filterKeys { texte.contains("@$it") }
         if (presentes.isNotEmpty()) {
-            var html = android.text.TextUtils.htmlEncode(texte)
-            if (formater) html = MiseEnForme.versHtml(html)
+            var html = if (formater) MiseEnForme.versHtml(texte) else android.text.TextUtils.htmlEncode(texte).replace("\n", "<br>")
             for ((nom, id) in presentes.entries.sortedByDescending { it.key.length }) {
                 html = html.replace("@" + android.text.TextUtils.htmlEncode(nom),
                     "<a href=\"https://matrix.to/#/" + id + "\">" + android.text.TextUtils.htmlEncode(nom) + "</a>")
             }
-            contenu.put("format", "org.matrix.custom.html").put("formatted_body", html.replace("\n", "<br>"))
+            contenu.put("format", "org.matrix.custom.html").put("formatted_body", html)
             contenu.put("m.mentions", JSONObject().put("user_ids", org.json.JSONArray(presentes.values.distinct())))
         }
         if (fil != null) contenu.put("m.relates_to", JSONObject().put("rel_type", "m.thread").put("event_id", fil)
@@ -202,10 +203,11 @@ class Matrix(private val cfg: Config) {
 
     /** Modifie un de VOS messages texte (m.replace) — UNIQUEMENT sur « Enregistrer la modification ». */
     fun modifier(salon: String, eventId: String, texte: String, formater: Boolean): String {
-        val nouveau = JSONObject().put("msgtype", "m.text").put("body", texte)
-        if (formater && MiseEnForme.aDesMarques(texte)) nouveau.put("format", "org.matrix.custom.html")
-            .put("formatted_body", MiseEnForme.versHtml(android.text.TextUtils.htmlEncode(texte)).replace("\n", "<br>"))
-        val contenu = JSONObject().put("msgtype", "m.text").put("body", "* $texte").put("m.new_content", nouveau)
+        val formate = formater && MiseEnForme.aDesMarques(texte)
+        val simple = if (formate) MiseEnForme.texteSimple(texte) else texte
+        val nouveau = JSONObject().put("msgtype", "m.text").put("body", simple)
+        if (formate) nouveau.put("format", "org.matrix.custom.html").put("formatted_body", MiseEnForme.versHtml(texte))
+        val contenu = JSONObject().put("msgtype", "m.text").put("body", "* $simple").put("m.new_content", nouveau)
             .put("m.relates_to", JSONObject().put("rel_type", "m.replace").put("event_id", eventId))
         return envoyerEvenement(salon, "m.room.message", contenu)
     }
