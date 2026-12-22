@@ -813,7 +813,7 @@ object Moteur {
         try {
             val eid: String = when (c.source) {
                 Source.TEAMS -> return@withContext "Teams est en lecture seule : répondez depuis l'appli Teams"
-                Source.ELEMENT -> Relais(cfg).envoyer(c.jid, t, idCite)
+                Source.ELEMENT -> Relais(cfg).envoyer(c.jid, t, idCite, MiseEnForme.htmlPour(t, Source.ELEMENT))
                 Source.WHATSAPP -> {
                     // Correspondance discussion → salon : en mémoire, sinon redemandée au relais tout de suite
                     val salon = _etat.value.salonsWhatsApp[c.jid]
@@ -824,9 +824,11 @@ object Moteur {
                         else "cette discussion WhatsApp n'est pas reliée au serveur (passerelle)"
                     Matrix(cfg).envoyer(salon, t, idCite, mentions, formater = true, fil = idFil, dernierDuFil = idDernier)
                 }
-                else -> Matrix(cfg).envoyer(c.jid, t, idCite, mentions, formater = c.source != Source.SMS, fil = idFil, dernierDuFil = idDernier)
+                else -> Matrix(cfg).envoyer(c.jid, t, idCite, mentions, formater = MiseEnForme.possible(c.source), fil = idFil, dernierDuFil = idDernier)
             }
-            afficherEnvoye(c, eid, t, extra = Extra.de("cite" to cite?.cle, "fil" to fil?.takeIf { idFil != null }))
+            // Mise en forme affichée tout de suite dans votre bulle (avant le retour du serveur)
+            afficherEnvoye(c, eid, t, extra = Extra.de("cite" to cite?.cle, "fil" to fil?.takeIf { idFil != null },
+                "html" to MiseEnForme.htmlPour(t, c.source)))
             null
         } catch (e: Exception) { e.message ?: e.toString() }
     }
@@ -1006,12 +1008,12 @@ object Moteur {
         if (t == m.texte) return@withContext null
         if (!modifiable(m, c)) return@withContext "ce message ne peut plus être modifié"
         try {
-            if (c.source == Source.ELEMENT) Relais(cfg).modifier(c.jid, m.cle.substringAfter(':'), t)
+            if (c.source == Source.ELEMENT) Relais(cfg).modifier(c.jid, m.cle.substringAfter(':'), t, MiseEnForme.htmlPour(t, Source.ELEMENT))
             else {
                 val salon = salonPourEnvoi(c) ?: return@withContext "discussion introuvable sur le serveur"
-                Matrix(cfg).modifier(salon, m.cle.substringAfter(':'), t, formater = true)
+                Matrix(cfg).modifier(salon, m.cle.substringAfter(':'), t, formater = MiseEnForme.possible(c.source))
             }
-            archive.enregistrerMessages(listOf(m.copy(texte = t, extra = Extra.avec(Extra.avec(m.extra, "html", null), "modifie", true))))
+            archive.enregistrerMessages(listOf(m.copy(texte = t, extra = Extra.avec(Extra.avec(m.extra, "html", MiseEnForme.htmlPour(t, c.source)), "modifie", true))))
             recharger()
             null
         } catch (e: Exception) { e.message ?: e.toString() }

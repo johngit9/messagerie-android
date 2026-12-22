@@ -167,10 +167,14 @@ class Relais(private val cfg: Config) {
         return r.corps
     }
 
-    /** Envoie une réponse Element — UNIQUEMENT sur le bouton « Envoyer ». */
-    fun envoyer(salon: String, texte: String, reponseA: String?): String {
+    /**
+     * Envoie une réponse Element — UNIQUEMENT sur le bouton « Envoyer ».
+     * html : mise en forme (formatted_body Matrix), ignorée par un relais qui ne la connaît pas encore.
+     */
+    fun envoyer(salon: String, texte: String, reponseA: String?, html: String? = null): String {
         connecter()
         val d = JSONObject().put("salon", salon).put("texte", texte)
+        if (html != null) d.put("html", html)
         if (reponseA != null) d.put("reponse_a", reponseA)
         val r = Http.requete("$base/envoyer", "POST", jeton, d.toString(), 20_000)
         if (r.code != 200) throw ErreurHttp(r.code, "envoi")
@@ -197,9 +201,10 @@ class Relais(private val cfg: Config) {
     }
 
     /** Modifie un de VOS messages texte Element (m.replace) — UNIQUEMENT sur « Enregistrer la modification ». */
-    fun modifier(salon: String, eventId: String, texte: String) {
+    fun modifier(salon: String, eventId: String, texte: String, html: String? = null) {
         connecter()
         val d = JSONObject().put("salon", salon).put("event_id", eventId).put("texte", texte)
+        if (html != null) d.put("html", html)
         val r = Http.requete("$base/modifier", "POST", jeton, d.toString(), 20_000)
         when (r.code) {
             200 -> {}

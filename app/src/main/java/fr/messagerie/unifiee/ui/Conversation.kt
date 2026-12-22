@@ -13,6 +13,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.outlined.TextFields
+import androidx.compose.material.icons.outlined.TextFormat
+import androidx.compose.material.icons.outlined.FormatBold
+import androidx.compose.material.icons.outlined.FormatItalic
+import androidx.compose.material.icons.outlined.FormatUnderlined
+import androidx.compose.material.icons.outlined.FormatStrikethrough
+import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.DataObject
+import androidx.compose.material.icons.outlined.FormatQuote
+import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
+import androidx.compose.material.icons.outlined.FormatListNumbered
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.IosShare
@@ -189,6 +200,9 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
     // Versions précédentes du texte avant chaque modification par l'IA (pour revenir en arrière)
     var versionsIA by remember(c.cle) { mutableStateOf(listOf<String>()) }
     var saisieAgrandie by rememberSaveable(c.cle) { mutableStateOf(false) }
+    // Barre de mise en forme (gras, italique…) au-dessus de la saisie, selon ce que la messagerie accepte
+    var barreForme by rememberSaveable(c.cle) { mutableStateOf(false) }
+    val actionsForme = remember(c.source) { fr.messagerie.unifiee.MiseEnForme.actions(c.source) }
     // Icônes de la saisie passées sous le texte (texte de plus d'une ligne) ; elles reviennent quand le champ est vidé
     var iconesDessous by rememberSaveable(c.cle) { mutableStateOf(false) }
     // Champ de saisie avec position du curseur (pour les mentions @)
@@ -991,11 +1005,25 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
                             }
                         }
                     }
+                    if (barreForme && actionsForme.isNotEmpty()) BarreMiseEnForme(actionsForme, c.source.teinte(), onFermer = { barreForme = false }) { action ->
+                        val v = if (champ.text == brouillon) champ
+                            else androidx.compose.ui.text.input.TextFieldValue(brouillon, androidx.compose.ui.text.TextRange(brouillon.length))
+                        val res = fr.messagerie.unifiee.MiseEnForme.appliquer(v.text, v.selection.min, v.selection.max, action)
+                        champ = androidx.compose.ui.text.input.TextFieldValue(res.texte, androidx.compose.ui.text.TextRange(res.debut, res.fin))
+                        brouillon = res.texte
+                    }
                     Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         val valeurChamp = if (champ.text == brouillon) champ
                             else androidx.compose.ui.text.input.TextFieldValue(brouillon, androidx.compose.ui.text.TextRange(brouillon.length))
                         val fautesActuelles = if (fautes.first == brouillon) fautes.second else emptyList()
                         val rougeFaute = MaterialTheme.colorScheme.error
+                        val couleurMarque = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                        val couleurSaisie = MaterialTheme.colorScheme.onSurface
+                        // Aperçu de la mise en forme dans la saisie : gras en gras, marques * _ ~ ` plus pâles
+                        val apercuForme = remember(brouillon, actionsForme.isEmpty()) {
+                            if (actionsForme.isEmpty() || !fr.messagerie.unifiee.MiseEnForme.aDesMarques(brouillon)) null
+                            else fr.messagerie.unifiee.MiseEnForme.apercu(brouillon)
+                        }
                         // Barre de saisie (comme Messages) : une ligne avec les icônes autour du texte ; dès que le texte
                         // dépasse une ligne, les icônes passent dessous et le texte prend toute la largeur
                         val dessous = iconesDessous || saisieAgrandie
@@ -1030,6 +1058,12 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
                             IconButton(onClick = { choixEmojis = true }, enabled = !iaEnCours) {
                                 Icon(Icons.Outlined.EmojiEmotions, "Insérer une émoticône", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
+                            // Mise en forme : ouvre la barre gras, italique, barré, code, listes…
+                            if (actionsForme.isNotEmpty() && (brouillon.isNotBlank() || barreForme))
+                                IconButton(onClick = { barreForme = !barreForme }, enabled = !iaEnCours) {
+                                    Icon(Icons.Outlined.TextFormat, if (barreForme) "Fermer la mise en forme" else "Mise en forme",
+                                        tint = if (barreForme) c.source.teinte() else MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             // Texte long : agrandir / réduire la zone
                             if (saisieAgrandie || brouillon.length > 120 || brouillon.count { it == '\n' } >= 3)
                                 IconButton(onClick = { saisieAgrandie = !saisieAgrandie }) {
@@ -1074,12 +1108,17 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
                                             capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences,
                                             autoCorrectEnabled = true, keyboardType = androidx.compose.ui.text.input.KeyboardType.Text),
                                         // Fautes soulignées en rouge
-                                        visualTransformation = if (fautesActuelles.isEmpty()) androidx.compose.ui.text.input.VisualTransformation.None
+                                        visualTransformation = if (fautesActuelles.isEmpty() && apercuForme == null) androidx.compose.ui.text.input.VisualTransformation.None
                                             else androidx.compose.ui.text.input.VisualTransformation { texte ->
                                                 val souligne = androidx.compose.ui.text.SpanStyle(color = rougeFaute,
                                                     textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)
                                                 val a = androidx.compose.ui.text.buildAnnotatedString {
                                                     append(texte)
+                                                    if (apercuForme != null && texte.text == brouillon) {
+                                                        apercuForme.passages.forEach { p -> if (p.fin <= texte.length) addStyle(styleDe(p.style, couleurSaisie), p.debut, p.fin) }
+                                                        apercuForme.marques.forEach { m -> if (m.last < texte.length)
+                                                            addStyle(androidx.compose.ui.text.SpanStyle(color = couleurMarque), m.first, m.last + 1) }
+                                                    }
                                                     fautesActuelles.forEach { f -> if (f.fin <= texte.length) addStyle(souligne, f.debut, f.fin) }
                                                 }
                                                 androidx.compose.ui.text.input.TransformedText(a, androidx.compose.ui.text.input.OffsetMapping.Identity)
@@ -1819,21 +1858,52 @@ private fun ouvrirUrl(ctx: Context, url: String) {
     }
 }
 
+/** Style Compose d'un passage mis en forme (bulles et aperçu dans la saisie). */
+private fun styleDe(s: fr.messagerie.unifiee.MiseEnForme.Style, couleur: Color): androidx.compose.ui.text.SpanStyle = when (s) {
+    fr.messagerie.unifiee.MiseEnForme.Style.GRAS -> androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold)
+    fr.messagerie.unifiee.MiseEnForme.Style.ITALIQUE -> androidx.compose.ui.text.SpanStyle(fontStyle = FontStyle.Italic)
+    fr.messagerie.unifiee.MiseEnForme.Style.SOULIGNE -> androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)
+    fr.messagerie.unifiee.MiseEnForme.Style.BARRE -> androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough)
+    fr.messagerie.unifiee.MiseEnForme.Style.CODE -> androidx.compose.ui.text.SpanStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+        background = couleur.copy(alpha = 0.12f))
+    fr.messagerie.unifiee.MiseEnForme.Style.CITATION -> androidx.compose.ui.text.SpanStyle(fontStyle = FontStyle.Italic, color = couleur.copy(alpha = 0.75f))
+}
+
+/**
+ * Barre de mise en forme au-dessus de la saisie : chaque bouton entoure le texte sélectionné de ses marques
+ * (ou les retire), ou les place au curseur. Seules les mises en forme que la messagerie affiche sont proposées.
+ */
+@Composable
+private fun BarreMiseEnForme(actions: List<fr.messagerie.unifiee.MiseEnForme.Action>, teinte: Color, onFermer: () -> Unit,
+                             onAction: (fr.messagerie.unifiee.MiseEnForme.Action) -> Unit) {
+    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            for (a in actions) {
+                val icone = when (a) {
+                    fr.messagerie.unifiee.MiseEnForme.Action.GRAS -> Icons.Outlined.FormatBold
+                    fr.messagerie.unifiee.MiseEnForme.Action.ITALIQUE -> Icons.Outlined.FormatItalic
+                    fr.messagerie.unifiee.MiseEnForme.Action.SOULIGNE -> Icons.Outlined.FormatUnderlined
+                    fr.messagerie.unifiee.MiseEnForme.Action.BARRE -> Icons.Outlined.FormatStrikethrough
+                    fr.messagerie.unifiee.MiseEnForme.Action.CODE -> Icons.Outlined.Code
+                    fr.messagerie.unifiee.MiseEnForme.Action.BLOC -> Icons.Outlined.DataObject
+                    fr.messagerie.unifiee.MiseEnForme.Action.CITATION -> Icons.Outlined.FormatQuote
+                    fr.messagerie.unifiee.MiseEnForme.Action.PUCES -> Icons.AutoMirrored.Outlined.FormatListBulleted
+                    fr.messagerie.unifiee.MiseEnForme.Action.NUMEROS -> Icons.Outlined.FormatListNumbered
+                    fr.messagerie.unifiee.MiseEnForme.Action.LIEN -> Icons.Outlined.Link
+                }
+                IconButton(onClick = { onAction(a) }) { Icon(icone, a.libelle, tint = MaterialTheme.colorScheme.onSurface) }
+            }
+            IconButton(onClick = onFermer) { Icon(Icons.Outlined.Close, "Fermer la mise en forme", tint = teinte) }
+        }
+    }
+}
+
 /** Texte avec ses styles et ses liens cliquables (soulignés). */
 private fun texteAvecLiens(t: TexteMessage, couleur: Color, ctx: Context): androidx.compose.ui.text.AnnotatedString =
     androidx.compose.ui.text.buildAnnotatedString {
         append(t.texte)
-        for (p in t.passages) {
-            val style = when (p.style) {
-                fr.messagerie.unifiee.MiseEnForme.Style.GRAS -> androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold)
-                fr.messagerie.unifiee.MiseEnForme.Style.ITALIQUE -> androidx.compose.ui.text.SpanStyle(fontStyle = FontStyle.Italic)
-                fr.messagerie.unifiee.MiseEnForme.Style.BARRE -> androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough)
-                fr.messagerie.unifiee.MiseEnForme.Style.CODE -> androidx.compose.ui.text.SpanStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                    background = couleur.copy(alpha = 0.12f))
-                fr.messagerie.unifiee.MiseEnForme.Style.CITATION -> androidx.compose.ui.text.SpanStyle(fontStyle = FontStyle.Italic, color = couleur.copy(alpha = 0.75f))
-            }
-            if (p.fin <= t.texte.length) addStyle(style, p.debut, p.fin)
-        }
+        for (p in t.passages) if (p.fin <= t.texte.length) addStyle(styleDe(p.style, couleur), p.debut, p.fin)
         val styleLien = androidx.compose.ui.text.TextLinkStyles(androidx.compose.ui.text.SpanStyle(color = couleur,
             textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline))
         for (l in t.liens) {
