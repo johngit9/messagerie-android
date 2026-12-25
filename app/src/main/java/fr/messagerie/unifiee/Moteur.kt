@@ -29,6 +29,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
@@ -156,7 +157,10 @@ object Moteur {
         app = context.applicationContext
         cfg = Config(app)
         archive = Archive(app)
-        runCatching { _brouillons.value = archive.brouillons() }
+        runCatching {
+            datesBrouillons.putAll(archive.brouillonsDates())
+            _brouillons.value = datesBrouillons.filterValues { it.first.isNotEmpty() }.mapValues { it.value.first }
+        }
         Spam.init(app)
         chargerOrganisation()
         _etat.update { it.copy(jours = cfg.jours, debutLecture = cfg.debutLecture, vacances = cfg.vacances,
@@ -350,6 +354,8 @@ object Moteur {
             if (auPremierPlan) portee.launch { runCatching { Presences.actualiser(cfg, _etat.value.conversations) { salonDe(it) } } }
             // Lu / traité venant de vos autres applis Messagerie (puis envoi des nôtres)
             runCatching { echangerEtatsPartages(envoyer = true) }
+            // Brouillons écrits sur vos autres appareils (puis envoi des nôtres)
+            runCatching { echangerBrouillons() }
             runCatching { synchroniserVacances() }
             // Fiabilité : messageries déconnectées (alerte + notification), au plus toutes les 5 min
             portee.launch { runCatching { Surveillance.verifier() } }
@@ -968,19 +974,89 @@ object Moteur {
         portee.launch { delay(1500); actualiser(relancerSiOccupe = true) }
     }
 
-    // MARK: Brouillons (gardés sur ce téléphone)
+    // MARK: Brouillons (gardés sur ce téléphone et retrouvés sur vos autres appareils)
 
     private val _brouillons = MutableStateFlow<Map<String, String>>(emptyMap())
     /** Brouillon en cours par conversation (affiché dans la liste). */
     val brouillons: StateFlow<Map<String, String>> get() = _brouillons
+
+    /** Texte et date de chaque brouillon, effacés compris (texte vide) : sert à garder le plus récent entre appareils. */
+    private val datesBrouillons = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
+
+    /** Brouillon arrivé d'un autre appareil : (conversation, ancien texte, nouveau texte). */
+    private val _brouillonRecu = kotlinx.coroutines.flow.MutableSharedFlow<Triple<String, String, String>>(extraBufferCapacity = 8)
+    val brouillonRecu: kotlinx.coroutines.flow.SharedFlow<Triple<String, String, String>> get() = _brouillonRecu
 
     fun brouillon(conv: String): String = _brouillons.value[conv].orEmpty()
 
     fun garderBrouillon(conv: String, texte: String?) {
         val t = texte?.takeIf { it.isNotBlank() }
         if (_brouillons.value[conv] == t) return
+        val date = System.currentTimeMillis()
         _brouillons.update { if (t == null) it - conv else it + (conv to t) }
-        portee.launch(Dispatchers.IO) { runCatching { archive.definirBrouillon(conv, t) } }
+        datesBrouillons[conv] = (t ?: "") to date
+        portee.launch(Dispatchers.IO) { runCatching { archive.definirBrouillon(conv, t, date) } }
+        partagerBrouillonsPlusTard()
+    }
+
+    private const val TYPE_BROUILLONS = "fr.messagerie.brouillons"
+    /** Au-delà, le brouillon n'est pas partagé (il reste sur ce téléphone). */
+    private const val BROUILLON_MAX = 20_000
+    private var envoiBrouillons: Job? = null
+    private val verrouBrouillons = Mutex()
+
+    private fun partagerBrouillonsPlusTard() {
+        if (!cfg.matrixConfigure) return
+        envoiBrouillons?.cancel()
+        envoiBrouillons = portee.launch { delay(3_000); runCatching { echangerBrouillons() } }
+    }
+
+    /** À l'ouverture d'une conversation : reprend tout de suite un brouillon écrit sur un autre appareil. */
+    fun actualiserBrouillons() {
+        if (!::cfg.isInitialized || !cfg.matrixConfigure) return
+        portee.launch { runCatching { echangerBrouillons() } }
+    }
+
+    /**
+     * Brouillons partagés entre vos applis Messagerie (Android, Mac) : données privées de VOTRE compte Matrix
+     * (type fr.messagerie.brouillons), que ni les contacts ni les passerelles ne voient. Rien n'est envoyé à personne.
+     * Par salon, la version la plus récente gagne ; un effacement (après envoi ou champ vidé) est une version au texte vide.
+     */
+    private suspend fun echangerBrouillons() = withContext(Dispatchers.IO) {
+        if (!cfg.matrixConfigure) return@withContext
+        verrouBrouillons.withLock {
+            val m = Matrix(cfg)
+            val distant = m.lireDonneesCompte(TYPE_BROUILLONS)
+            val salons = distant?.optJSONObject("salons") ?: org.json.JSONObject()
+            var change = false
+            for (c in _etat.value.conversations) {
+                val k = clePartagee(c) ?: continue
+                val (texteLocal, dateLocale) = datesBrouillons[c.cle] ?: ("" to 0L)
+                val d = salons.optJSONObject(k)
+                val dateDistante = d?.optLong("date") ?: 0L
+                if (d != null && dateDistante > dateLocale) {
+                    // Plus récent ailleurs : on le reprend ici
+                    val texte = d.optString("texte").takeIf { it.isNotBlank() }
+                    val ancien = _brouillons.value[c.cle].orEmpty()
+                    datesBrouillons[c.cle] = (texte ?: "") to dateDistante
+                    _brouillons.update { if (texte == null) it - c.cle else it + (c.cle to texte) }
+                    runCatching { archive.definirBrouillon(c.cle, texte, dateDistante) }
+                    if (ancien != texte.orEmpty()) _brouillonRecu.tryEmit(Triple(c.cle, ancien, texte.orEmpty()))
+                } else if (dateLocale > dateDistante && texteLocal.length <= BROUILLON_MAX) {
+                    // Plus récent ici : on le partage (un effacement inconnu ailleurs n'a pas besoin d'être écrit)
+                    if (texteLocal.isNotEmpty() || d != null) {
+                        salons.put(k, org.json.JSONObject().put("texte", texteLocal).put("date", dateLocale)); change = true
+                    }
+                }
+            }
+            // Ménage : effacements de plus de 30 jours retirés
+            val limite = System.currentTimeMillis() - 30 * 86_400_000L
+            salons.keys().asSequence().toList().forEach { k ->
+                val d = salons.optJSONObject(k)
+                if (d == null || (d.optString("texte").isEmpty() && d.optLong("date") < limite)) { salons.remove(k); change = true }
+            }
+            if (change) m.ecrireDonneesCompte(TYPE_BROUILLONS, org.json.JSONObject().put("v", 1).put("salons", salons))
+        }
     }
 
     // MARK: Modifier un message envoyé — uniquement sur « Enregistrer la modification »
