@@ -188,6 +188,13 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
     var brouillon by rememberSaveable(c.cle) { mutableStateOf(Moteur.brouillon(c.cle)) }
     // Message en cours de modification (le vôtre) : le champ contient son texte, « Enregistrer » le remplace
     var enModification by remember(c.cle) { mutableStateOf<Message?>(null) }
+    // Brouillon écrit sur un autre appareil (Mac…) : il remplace le champ si vous n'y avez rien changé depuis
+    LaunchedEffect(c.cle) {
+        Moteur.actualiserBrouillons()
+        Moteur.brouillonRecu.collect { (conv, ancien, nouveau) ->
+            if (conv == c.cle && enModification == null && brouillon.trim() == ancien.trim()) brouillon = nouveau
+        }
+    }
     LaunchedEffect(brouillon, enModification) {
         if (enModification != null) return@LaunchedEffect
         kotlinx.coroutines.delay(600)

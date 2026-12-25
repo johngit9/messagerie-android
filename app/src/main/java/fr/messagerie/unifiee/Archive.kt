@@ -482,19 +482,26 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "archive.db", null, 
         }, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
-    // MARK: Brouillons (gardés sur ce téléphone, jamais envoyés)
+    // MARK: Brouillons (jamais envoyés ; partagés seulement avec vos autres applis Messagerie)
+    // Un brouillon effacé reste une ligne au texte vide (avec sa date) le temps que vos autres appareils l'effacent aussi.
 
     fun brouillon(conv: String): String? =
-        readableDatabase.rawQuery("SELECT texte FROM brouillons WHERE conv = ?", arrayOf(conv)).lignes { it.getString(0) }.firstOrNull()
+        readableDatabase.rawQuery("SELECT texte FROM brouillons WHERE conv = ? AND texte <> ''", arrayOf(conv)).lignes { it.getString(0) }.firstOrNull()
 
     fun brouillons(): Map<String, String> =
-        readableDatabase.rawQuery("SELECT conv, texte FROM brouillons", null).lignes { it.getString(0) to it.getString(1) }.toMap()
+        readableDatabase.rawQuery("SELECT conv, texte FROM brouillons WHERE texte <> ''", null).lignes { it.getString(0) to it.getString(1) }.toMap()
+
+    /** Tous les brouillons avec leur date, effacés compris (texte vide). */
+    fun brouillonsDates(): Map<String, Pair<String, Long>> =
+        readableDatabase.rawQuery("SELECT conv, texte, date FROM brouillons", null)
+            .lignes { it.getString(0) to (it.getString(1) to (if (it.isNull(2)) 0L else it.getLong(2))) }.toMap()
 
     @Synchronized
-    fun definirBrouillon(conv: String, texte: String?) {
-        if (texte.isNullOrBlank()) writableDatabase.delete("brouillons", "conv = ?", arrayOf(conv))
-        else writableDatabase.insertWithOnConflict("brouillons", null, ContentValues().apply {
-            put("conv", conv); put("texte", texte); put("date", System.currentTimeMillis())
+    fun definirBrouillon(conv: String, texte: String?, date: Long = System.currentTimeMillis()) {
+        // Effacements de plus de 30 jours : plus utiles
+        writableDatabase.delete("brouillons", "texte = '' AND date < ?", arrayOf((System.currentTimeMillis() - 30 * 86_400_000L).toString()))
+        writableDatabase.insertWithOnConflict("brouillons", null, ContentValues().apply {
+            put("conv", conv); put("texte", texte?.takeIf { it.isNotBlank() } ?: ""); put("date", date)
         }, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
