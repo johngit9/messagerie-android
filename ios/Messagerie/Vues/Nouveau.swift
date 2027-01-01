@@ -25,7 +25,7 @@ struct NouveauView: View {
                 Section {
                     TextField("Nom, numéro (+33…) ou @pseudo", text: $q).textInputAutocapitalization(.never).autocorrectionDisabled()
                         .accessibilityIdentifier("nouveau-recherche")
-                    if [Source.whatsapp, .signal, .telegram].contains(where: moteur.groupesGerables) {
+                    if [Source.whatsapp, .signal, .telegram].contains(where: { moteur.groupesGerables($0) }) {
                         Button { groupe = true } label: { Label("Nouveau groupe", systemImage: "person.3") }
                             .accessibilityIdentifier("nouveau-groupe")
                     }
@@ -94,7 +94,7 @@ struct NouveauGroupeView: View {
     @State private var enCours = false
     @State private var message: String?
 
-    private var sources: [Source] { [.whatsapp, .signal, .telegram].filter(moteur.groupesGerables) }
+    private var sources: [Source] { [.whatsapp, .signal, .telegram].filter { moteur.groupesGerables($0) } }
     private var contacts: [Conversation] {
         let f = filtre.sansAccents
         return moteur.conversations.filter { $0.source == source && !$0.estGroupe && !$0.estStatuts && !moteur.estSpam($0) && (f.isEmpty || moteur.nom($0).sansAccents.contains(f)) }

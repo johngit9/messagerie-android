@@ -73,8 +73,6 @@ final class Config: @unchecked Sendable {
     /// Transmettre vos émoticônes aux contacts (sinon elles restent sur cet iPhone).
     var envoyerReactions: Bool { get { bool("reactions", true) } set { p.set(newValue, forKey: "reactions") } }
     /// Noms du carnet d'adresses à la place des numéros (lecture seule, sur l'iPhone).
-    /// Liens t.me touchés dans un message : ouverts dans Messagerie (par la passerelle) plutôt que dans Telegram.
-    var liensTelegramIci: Bool { get { bool("liensTelegramIci", true) } set { p.set(newValue, forKey: "liensTelegramIci") } }
     var carnet: Bool { get { bool("carnet", true) } set { p.set(newValue, forKey: "carnet") } }
     var synchroArrierePlan: Bool { get { bool("synchroFond", true) } set { p.set(newValue, forKey: "synchroFond") } }
     var tailleTexte: Int { get { int("tailleTexte", 100) } set { p.set(newValue, forKey: "tailleTexte") } }

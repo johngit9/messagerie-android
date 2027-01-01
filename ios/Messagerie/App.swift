@@ -185,7 +185,7 @@ final class Delegue: NSObject, UIApplicationDelegate, UNUserNotificationCenterDe
         let appli = (reponse.notification.request.content.userInfo["appli"] as? String).flatMap(URL.init(string:))
         await MainActor.run {
             if let appli, action == UNNotificationDefaultActionIdentifier {
-                UIApplication.shared.open(appli) { ok in if !ok { Moteur.shared.aOuvrir = cle } }
+                UIApplication.shared.open(appli) { ok in if !ok { Task { @MainActor in Moteur.shared.aOuvrir = cle } } }
                 return
             }
             let m = Moteur.shared
