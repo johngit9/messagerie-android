@@ -30,11 +30,11 @@ struct ApercuLien: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Aperçu du lien : " + (a.titre ?? url.host() ?? ""))
-            } else if !automatique || echec || chargement {
+            } else {
                 Button { Task { await charger() } } label: {
                     HStack(spacing: 6) {
                         Text(url.host() ?? "").font(.caption.weight(.bold))
-                        Text(chargement ? "Chargement…" : echec ? "Réessayer l'aperçu" : "Aperçu").font(.caption)
+                        Text(chargement || (automatique && !echec) ? "Chargement…" : echec ? "Réessayer l'aperçu" : "Aperçu").font(.caption)
                     }
                     .foregroundStyle(couleurTexte)
                     .padding(.horizontal, 8).frame(minHeight: 30).background(Capsule().fill(fond))
