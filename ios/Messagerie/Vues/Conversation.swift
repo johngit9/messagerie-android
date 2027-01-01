@@ -261,6 +261,19 @@ struct ConversationView: View {
     }
 }
 
+/// Bulle de texte lue d'un bloc par VoiceOver ; les bulles avec boutons (vocal, sondage, média) gardent leurs boutons.
+struct AccessibiliteBulle: ViewModifier {
+    let m: Message
+    func body(content: Content) -> some View {
+        if m.type == "texte" {
+            content.accessibilityElement(children: .combine)
+                .accessibilityLabel((m.deMoi ? "Vous" : m.auteur) + ", " + Dates.heure(m.date) + " : " + apercuMessage(m))
+        } else {
+            content.accessibilityElement(children: .contain)
+        }
+    }
+}
+
 struct ElementId: Identifiable { let m: Message; var id: String { m.cle } }
 struct AuteursId: Identifiable { let m: Message; let r: [Reaction]; var id: String { m.cle } }
 extension URL: @retroactive Identifiable { public var id: String { absoluteString } }
@@ -381,8 +394,7 @@ struct LigneMessage: View {
                 .fill(couleurBulle)
         )
         .overlay(surligne ? RoundedRectangle(cornerRadius: 18).stroke(Color.orange, lineWidth: 2) : nil)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel((m.deMoi ? "Vous" : m.auteur) + ", " + Dates.heure(m.date) + " : " + apercuMessage(m))
+        .modifier(AccessibiliteBulle(m: m))
     }
 
     @ViewBuilder private var coches: some View {

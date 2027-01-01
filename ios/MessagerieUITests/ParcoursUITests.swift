@@ -26,6 +26,18 @@ final class ParcoursUITests: XCTestCase {
 
     private func element(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id] }
 
+    /// Fait défiler la liste jusqu'à l'élément (la liste ne crée que les lignes visibles).
+    @discardableResult
+    private func trouver(_ id: String, remonter: Bool = true) -> XCUIElement {
+        let e = element(id)
+        if remonter && !e.exists { for _ in 0..<4 { app.swipeDown() } }
+        for _ in 0..<8 {
+            if e.exists && e.isHittable { return e }
+            app.swipeUp()
+        }
+        return e
+    }
+
     private func retour() {
         let b = app.navigationBars.buttons.element(boundBy: 0)
         if b.exists { b.tap() }
@@ -33,19 +45,21 @@ final class ParcoursUITests: XCTestCase {
 
     func testParcoursComplet() throws {
         app.launch()
-        // Alerte de notifications au premier lancement
         sleep(2)
-        app.tap()
 
         // 1. Liste : toutes les messageries chargées
         let camille = element("conv-Camille Martin")
         XCTAssertTrue(camille.waitForExistence(timeout: 60), "conversation WhatsApp chargée")
         XCTAssertTrue(element("conv-Équipe projet").waitForExistence(timeout: 30), "conversation Element chargée")
-        XCTAssertTrue(element("conv-Léo").waitForExistence(timeout: 30), "conversation Telegram chargée")
-        XCTAssertTrue(element("conv-Inès").exists, "conversation Signal chargée")
-        XCTAssertTrue(element("conv-Pharmacie du Centre").exists, "conversation SMS chargée")
         sleep(3)
         capture("01-liste")
+        XCTAssertTrue(trouver("conv-Inès").exists, "conversation Signal chargée")
+        XCTAssertTrue(trouver("conv-Pharmacie du Centre").exists, "conversation SMS chargée")
+        XCTAssertTrue(trouver("conv-Léo").exists, "conversation Telegram chargée")
+        XCTAssertTrue(trouver("conv-Famille").exists, "groupe WhatsApp chargé")
+        XCTAssertTrue(trouver("conv-Recruteur Exemple").exists, "conversation LinkedIn chargée")
+        capture("01b-liste-bas")
+        for _ in 0..<4 { app.swipeDown() }
 
         // 2. Dossiers
         element("dossier-À traiter").tap()
@@ -65,7 +79,7 @@ final class ParcoursUITests: XCTestCase {
         sleep(1)
 
         // 3. Conversation WhatsApp : vocal, réaction, coches
-        element("conv-Camille Martin").tap()
+        trouver("conv-Camille Martin").tap()
         XCTAssertTrue(app.staticTexts["Oui avec plaisir 😊"].waitForExistence(timeout: 10))
         sleep(2)
         capture("05-conversation-whatsapp")
@@ -85,48 +99,47 @@ final class ParcoursUITests: XCTestCase {
         champ.typeText("Brouillon de test")
         XCTAssertTrue(element("envoyer").waitForExistence(timeout: 3), "bouton Envoyer prêt")
         capture("07-saisie")
-        // Efface le brouillon
-        champ.press(forDuration: 1.2)
-        if app.menuItems["Tout sélectionner"].waitForExistence(timeout: 2) { app.menuItems["Tout sélectionner"].tap() }
-        else if app.menuItems["Select All"].exists { app.menuItems["Select All"].tap() }
-        app.keys["delete"].exists ? app.keys["delete"].tap() : champ.typeText(XCUIKeyboardKey.delete.rawValue)
+        // Efface le brouillon (sans l'envoyer)
+        champ.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 20))
+        XCTAssertTrue(element("micro").waitForExistence(timeout: 3), "champ vidé : le micro revient")
         retour()
         sleep(1)
 
         // 4. Groupe WhatsApp avec photo
-        element("conv-Famille").tap()
+        trouver("conv-Famille").tap()
         sleep(4)
         capture("08-groupe-photo")
         retour()
 
         // 5. Element (relais) : groupe, réaction, mise en forme
-        element("conv-Équipe projet").tap()
+        trouver("conv-Équipe projet").tap()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Réunion demain'")).firstMatch.waitForExistence(timeout: 10))
         sleep(1)
         capture("09-element")
         retour()
 
         // 6. Telegram : sondage et texte en gras
-        element("conv-Léo").tap()
+        trouver("conv-Léo").tap()
         XCTAssertTrue(app.staticTexts["Resto ce soir ?"].waitForExistence(timeout: 10), "sondage affiché")
         capture("10-telegram-sondage")
         retour()
 
         // 7. Signal : document
-        element("conv-Inès").tap()
+        trouver("conv-Inès").tap()
         XCTAssertTrue(app.staticTexts["compte-rendu.pdf"].waitForExistence(timeout: 10), "document affiché")
         capture("11-signal-document")
         retour()
 
         // 8. Teams : lecture seule
-        if element("conv-Service informatique").waitForExistence(timeout: 5) {
-            element("conv-Service informatique").tap()
+        if trouver("conv-Service informatique").exists {
+            trouver("conv-Service informatique").tap()
             XCTAssertTrue(app.staticTexts["Teams est en lecture seule"].waitForExistence(timeout: 5))
             capture("12-teams")
             retour()
         } else { XCTFail("conversation Teams absente") }
 
         // 9. Recherche dans tous les messages
+        for _ in 0..<4 { app.swipeDown() }
         let recherche = element("recherche").firstMatch
         recherche.tap()
         recherche.typeText("budget")
@@ -158,12 +171,10 @@ final class ParcoursUITests: XCTestCase {
         app.launchArguments += ["-AppleInterfaceStyle", "Dark"]
         app.launchEnvironment["MESSAGERIE_THEME"] = "2"
         app.launch()
-        sleep(2)
-        app.tap()
         XCTAssertTrue(element("conv-Camille Martin").waitForExistence(timeout: 60))
         sleep(2)
         capture("20-liste-sombre")
-        element("conv-Camille Martin").tap()
+        trouver("conv-Camille Martin").tap()
         sleep(2)
         capture("21-conversation-sombre")
     }

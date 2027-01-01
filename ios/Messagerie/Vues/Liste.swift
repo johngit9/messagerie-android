@@ -442,6 +442,7 @@ struct BandeauInvitations: View {
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12).carte(rayon: 14)
         .confirmationDialog("Refuser l'invitation ?", isPresented: Binding(get: { aRefuser != nil }, set: { if !$0 { aRefuser = nil } }), titleVisibility: .visible, presenting: aRefuser) { inv in
             Button("Refuser", role: .destructive) { Task { if let e = await moteur.refuserInvitation(inv) { moteur.annonce = "Échec : \(e)" } } }
