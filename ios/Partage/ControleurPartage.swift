@@ -32,9 +32,16 @@ final class ControleurPartage: UIViewController {
 
     /// Ouvre Messagerie (par la chaîne des répondeurs : seule voie disponible depuis une extension de partage).
     private func ouvrir(_ url: URL) {
+        // UIApplication.open est interdit dans une extension : appel par le moteur d'exécution Objective-C.
+        // Si iOS le refuse, Messagerie reprend le partage à sa prochaine ouverture.
+        let sel = NSSelectorFromString("openURL:options:completionHandler:")
         var r: UIResponder? = self
         while let courant = r {
-            if let app = courant as? UIApplication { app.open(url, options: [:], completionHandler: nil); return }
+            if courant.responds(to: sel), let imp = courant.method(for: sel) {
+                typealias Ouvrir = @convention(c) (AnyObject, Selector, NSURL, NSDictionary, AnyObject?) -> Void
+                unsafeBitCast(imp, to: Ouvrir.self)(courant, sel, url as NSURL, NSDictionary(), nil)
+                return
+            }
             r = courant.next
         }
     }

@@ -65,7 +65,7 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Partage/Partage.entitlements
         TARGETED_DEVICE_FAMILY: "1,2"
         SKIP_INSTALL: YES
-        APPLICATION_EXTENSION_API_ONLY: NO
+        APPLICATION_EXTENSION_API_ONLY: YES
   MessagerieTests:
     type: bundle.unit-test
     platform: iOS
