@@ -196,7 +196,10 @@ struct EnteteListe: View {
                 Image(systemName: "magnifyingglass").foregroundStyle(Palette.texte2)
                 TextField("Rechercher dans tous les messages", text: $recherche).textInputAutocapitalization(.never).autocorrectionDisabled()
                     .accessibilityIdentifier("recherche")
-                if !recherche.isEmpty { Button { recherche = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Palette.texte2) } }
+                if !recherche.isEmpty {
+                    Button { recherche = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Palette.texte2).frame(minWidth: 44, minHeight: 44) }
+                        .accessibilityLabel("Effacer la recherche")
+                }
             }
             .padding(.horizontal, 12).frame(minHeight: 44)
             .background(RoundedRectangle(cornerRadius: 12).fill(Palette.carte))
@@ -258,7 +261,7 @@ struct PuceSource: View {
                 else if n > 0 { Text("\(n)").font(.caption2.weight(.bold)) }
             }
             .padding(.horizontal, 10).frame(minHeight: 34)
-            .foregroundStyle(choisie ? Palette.texte : .white)
+            .foregroundStyle(choisie ? Color(hex: 0x15171C) : .white)
             .background(Capsule().fill(choisie ? Color.white : Color.white.opacity(0.12)))
         }
         .buttonStyle(.plain)

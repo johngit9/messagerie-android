@@ -83,7 +83,9 @@ struct RacineView: View {
         }
         .onAppear {
             if let cle = moteur.aOuvrir { moteur.aOuvrir = nil; chemin.append(Route.conversation(cle)) }
-            Task { if moteur.cfg.notifications { _ = await Notifications.demanderAutorisation() } }
+            // Pas de demande d'autorisation pendant les tests automatiques (l'alerte bloquerait l'écran).
+            let enTest = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+            Task { if moteur.cfg.notifications && !enTest { _ = await Notifications.demanderAutorisation() } }
         }
         .onOpenURL { u in
             if u.scheme == "messagerie" && u.host == "appairage" { appairage = u.absoluteString }

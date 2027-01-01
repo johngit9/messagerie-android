@@ -30,7 +30,7 @@ final class ParcoursUITests: XCTestCase {
     @discardableResult
     private func trouver(_ id: String, remonter: Bool = true) -> XCUIElement {
         let e = element(id)
-        if remonter && !e.exists { for _ in 0..<4 { app.swipeDown() } }
+        if remonter { for _ in 0..<3 { app.swipeDown() } }
         for _ in 0..<8 {
             if e.exists && e.isHittable { return e }
             app.swipeUp()
@@ -146,7 +146,7 @@ final class ParcoursUITests: XCTestCase {
         sleep(2)
         capture("13-recherche")
         XCTAssertTrue(element("conv-Équipe projet").exists, "recherche plein texte")
-        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Effacer' OR label CONTAINS 'Clear'")).firstMatch.tap()
+        app.buttons["Effacer la recherche"].tap()
 
         // 10. Nouveau message
         element("nouveau").tap()
