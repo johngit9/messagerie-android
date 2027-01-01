@@ -326,6 +326,9 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
     // Fils de discussion (sujets Telegram, fils Element) : repliés sous leur premier message, ouverts à part
     var filOuvert by remember(c.cle) { mutableStateOf<String?>(null) }
     androidx.activity.compose.BackHandler(enabled = filOuvert != null && !modeSelection) { filOuvert = null }
+    // Dernier signe que la passerelle fonctionne : un message du contact, ou un de vos messages sans avertissement.
+    // Un « Envoi non confirmé » plus ancien est alors masqué (certaines passerelles n'envoient jamais de confirmation).
+    val envoiConfirmeApres = remember(historique) { historique.filter { !it.deMoi || it.envoi == null }.maxOfOrNull { it.date } ?: 0L }
     val reponsesFils = remember(historique) { historique.mapNotNull { it.fil }.groupingBy { it }.eachCount() }
     val lignes = remember(historique, luAvant, filOuvert) {
         val l = ArrayList<Ligne>()
@@ -713,6 +716,7 @@ fun EcranConversation(e: Etat, c: Conversation, vm: ConversationVM, retour: () -
                             afficherMessage = { afficher(it) },
                             luParContact = e.lusParContacts[c.cle] ?: 0L,
                             recuParContact = e.recusParContacts[c.cle] ?: 0L,
+                            envoiConfirmeApres = envoiConfirmeApres,
                             modeSelection = modeSelection, choisi = l.m.cle in selection,
                             basculer = { basculerSelection(l.m) },
                             supprimer = { aSupprimer = setOf(l.m.cle) },
@@ -1342,6 +1346,7 @@ private fun Bulle(
     afficherMessage: (String) -> Unit = {},
     luParContact: Long = 0,
     recuParContact: Long = 0,
+    envoiConfirmeApres: Long = 0,
     modeSelection: Boolean = false, choisi: Boolean = false, basculer: () -> Unit = {},
     supprimer: () -> Unit = {},
     transferer: () -> Unit = {},
@@ -1477,13 +1482,13 @@ private fun Bulle(
             val gris = st.heure ?: MaterialTheme.colorScheme.onSurfaceVariant
             val lu = luParContact >= m.date && luParContact > 0
             val recu = lu || (recuParContact >= m.date && recuParContact > 0)
-            if (moi && st.accuses == Accuses.TEXTE && (lu || recu || m.envoi == null)) Text((if (lu) "Lu" else if (recu) "Distribué" else "Envoyé") + " · ", fontSize = 11.5.sp, color = gris)
+            if (moi && st.accuses == Accuses.TEXTE && (lu || recu || m.envoi == null || (m.envoi != "echec" && envoiConfirmeApres > m.date))) Text((if (lu) "Lu" else if (recu) "Distribué" else "Envoyé") + " · ", fontSize = 11.5.sp, color = gris)
             Text(heure(m.date), fontSize = 11.5.sp, color = gris)
             if (moi && st.accuses == Accuses.CERCLES) { Spacer(Modifier.width(4.dp)); Accuse(st, lu, recu, gris) }
         }
         // Envoi non confirmé par la passerelle (ex. Google Messages endormi sur le téléphone) : état discret
         // sous votre message, à la place d'un faux message du contact ; disparaît dès que l'envoi est confirmé.
-        if (moi && m.envoi != null && (m.envoi == "echec" || (luParContact < m.date && recuParContact < m.date))) AlerteEnvoiBulle(m, c)
+        if (moi && m.envoi != null && (m.envoi == "echec" || (luParContact < m.date && recuParContact < m.date && envoiConfirmeApres <= m.date))) AlerteEnvoiBulle(m, c)
         // Fil de discussion : nombre de réponses, ouvert au toucher
         if (reponsesFil > 0) Text("💬 $reponsesFil réponse" + (if (reponsesFil > 1) "s" else "") + " dans le fil ›", fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold, color = c.source.teinte(),
