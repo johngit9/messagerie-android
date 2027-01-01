@@ -32,6 +32,9 @@ struct ConversationView: View {
     @State private var apercu: URL?
     @State private var surligne: String?
     @State private var premierDefilement = true
+    @State private var mentions: [String: String] = [:]
+    @State private var membres: [Moteur.Membre] = []
+    @State private var ecrivent: [String] = []
 
     private var c: Conversation? { moteur.conversation(cle) }
 
@@ -54,6 +57,15 @@ struct ConversationView: View {
             .searchable(text: $recherche, isPresented: $rechercheOuverte, placement: .navigationBarDrawer, prompt: "Rechercher dans la discussion")
         return dialogues(feuilles(base, c), c)
             .task(id: moteur.version) { charger(c) }
+            .task(id: c.cle) {
+                // Membres (suggestions de mentions @) et « en train d'écrire » reçu (rien n'est envoyé)
+                if c.estGroupe { membres = await moteur.membresGroupe(c) ?? [] }
+                guard c.source == .element, moteur.cfg.relaisConfigure else { return }
+                while !Task.isCancelled {
+                    ecrivent = await Relais(moteur.cfg).saisie(salon: c.jid) ?? []
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                }
+            }
             .onAppear {
                 moteur.convOuverte = c.cle
                 texte = moteur.brouillon(c.cle)
@@ -106,7 +118,8 @@ struct ConversationView: View {
                 } else if c.estStatuts {
                     Text("Statuts WhatsApp : lecture seule").font(.footnote).foregroundStyle(Palette.texte2).frame(maxWidth: .infinity).padding(12).background(.bar)
                 } else {
-                    Saisie(c: c, texte: $texte, reponseA: $reponseA, enModification: $enModification, envoiEnCours: $envoiEnCours) { envoyer(c) }
+                    Saisie(c: c, texte: $texte, reponseA: $reponseA, enModification: $enModification, envoiEnCours: $envoiEnCours,
+                           mentions: $mentions, membres: membres, ecrivent: ecrivent) { envoyer(c) }
                 }
             }
         }
@@ -231,10 +244,10 @@ struct ConversationView: View {
         Task {
             let e: String?
             if let m = enModification { e = await moteur.modifier(m, t, c) }
-            else { e = await moteur.envoyer(t, c, cite: reponseA, fil: reponseA?.fil) }
+            else { e = await moteur.envoyer(t, c, cite: reponseA, mentions: mentions, fil: reponseA?.fil) }
             envoiEnCours = false
             if let e { moteur.annonce = "Non envoyé : \(e)" }
-            else { texte = ""; reponseA = nil; enModification = nil; charger(c) }
+            else { texte = ""; reponseA = nil; enModification = nil; mentions = [:]; charger(c) }
         }
     }
 
@@ -667,7 +680,11 @@ struct Saisie: View {
     @Binding var reponseA: Message?
     @Binding var enModification: Message?
     @Binding var envoiEnCours: Bool
+    @Binding var mentions: [String: String]
+    let membres: [Moteur.Membre]
+    let ecrivent: [String]
     let envoyer: () -> Void
+    @State private var camera = false
 
     @State private var enregistreur = Enregistreur()
     @State private var photos: [PhotosPickerItem] = []
@@ -684,6 +701,23 @@ struct Saisie: View {
 
     var body: some View {
         VStack(spacing: 6) {
+            if !ecrivent.isEmpty {
+                Text(ecrivent.prefix(3).joined(separator: ", ") + (ecrivent.count > 1 ? " écrivent…" : " écrit…"))
+                    .font(.caption).italic().foregroundStyle(Palette.texte2).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 8)
+            }
+            let sugg = suggestionsMention
+            if !sugg.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack {
+                        ForEach(sugg) { m in
+                            Button { choisirMention(m) } label: {
+                                Text("@" + m.nom).font(.subheadline).padding(.horizontal, 10).frame(minHeight: 36).background(Capsule().fill(Palette.carte))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
             if let r = reponseA ?? enModification {
                 HStack {
                     Rectangle().fill(Palette.accent).frame(width: 3)
@@ -750,6 +784,9 @@ struct Saisie: View {
                     Menu {
                         if moteur.mediaPossible(c) {
                             Button { choixPhotos = true } label: { Label("Photo ou vidéo", systemImage: "photo.on.rectangle") }
+                            if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                                Button { camera = true } label: { Label("Prendre une photo", systemImage: "camera") }
+                            }
                             Button { choixFichier = true } label: { Label("Fichier", systemImage: "doc") }
                             if UIPasteboard.general.hasImages { Button { collerImage() } label: { Label("Coller l'image copiée", systemImage: "doc.on.clipboard") } }
                         }
@@ -793,6 +830,16 @@ struct Saisie: View {
         }
         .padding(.horizontal, 8).padding(.vertical, 6)
         .background(.bar)
+        .fullScreenCover(isPresented: $camera) {
+            Camera { i in
+                camera = false
+                guard let i else { return }
+                let r = i.reduite()
+                pieceJointe = PieceJointe(donnees: r.jpegData(compressionQuality: 0.85) ?? Data(), mime: "image/jpeg", nom: "photo.jpg", apercu: r,
+                                          largeur: Int(r.size.width * r.scale), hauteur: Int(r.size.height * r.scale))
+            }
+            .ignoresSafeArea()
+        }
         .photosPicker(isPresented: $choixPhotos, selection: $photos, maxSelectionCount: 1, matching: .any(of: [.images, .videos]))
         .onChange(of: photos) { _, l in if let p = l.first { charger(p) }; photos = [] }
         .fileImporter(isPresented: $choixFichier, allowedContentTypes: [.item]) { r in
@@ -803,6 +850,20 @@ struct Saisie: View {
             let mime = UTType(filenameExtension: u.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
             pieceJointe = PieceJointe(donnees: d, mime: mime, nom: u.lastPathComponent, apercu: mime.hasPrefix("image/") ? UIImage(data: d) : nil)
         }
+    }
+
+    /// Mot en cours commençant par @ dans un groupe : membres proposés.
+    private var suggestionsMention: [Moteur.Membre] {
+        guard c.estGroupe, !membres.isEmpty, let dernier = texte.split(whereSeparator: { $0 == " " || $0 == "\n" }).last,
+              dernier.hasPrefix("@"), !texte.hasSuffix(" ") else { return [] }
+        let q = String(dernier.dropFirst()).sansAccents
+        return Array(membres.filter { q.isEmpty || $0.nom.sansAccents.contains(q) }.prefix(6))
+    }
+
+    private func choisirMention(_ m: Moteur.Membre) {
+        guard let r = texte.range(of: "@", options: .backwards) else { return }
+        texte.replaceSubrange(r.lowerBound..., with: "@\(m.nom) ")
+        mentions[m.nom] = m.id
     }
 
     private func charger(_ p: PhotosPickerItem) {
@@ -857,6 +918,27 @@ struct Saisie: View {
             defer { iaEnCours = false }
             if let l = await moteur.brouillonsIA(c), !l.isEmpty { propositions = l } else { moteur.annonce = "L'IA n'a pas répondu" }
         }
+    }
+}
+
+/// Appareil photo (la photo est montrée en aperçu, envoyée seulement sur « Envoyer »).
+struct Camera: UIViewControllerRepresentable {
+    let fini: (UIImage?) -> Void
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let p = UIImagePickerController()
+        p.sourceType = .camera
+        p.delegate = context.coordinator
+        return p
+    }
+    func updateUIViewController(_ vc: UIImagePickerController, context: Context) {}
+    func makeCoordinator() -> Coord { Coord(fini: fini) }
+    final class Coord: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        let fini: (UIImage?) -> Void
+        init(fini: @escaping (UIImage?) -> Void) { self.fini = fini }
+        func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+            fini(info[.originalImage] as? UIImage)
+        }
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { fini(nil) }
     }
 }
 

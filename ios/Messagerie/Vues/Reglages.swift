@@ -238,7 +238,9 @@ struct EtatMessageriesView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(s.libelle).font(.headline)
                         switch moteur.sources[s] ?? .inactif {
-                        case .ok(let n): Text("Connecté · \(n) conversation\(n > 1 ? "s" : "")").font(.caption).foregroundStyle(.green)
+                        case .ok:
+                            let n = moteur.statistiques[s]?.0 ?? moteur.conversations.filter { $0.source == s }.count
+                            Text("Connecté · \(n) conversation\(n > 1 ? "s" : "")").font(.caption).foregroundStyle(.green)
                         case .erreur(let e): Text(e).font(.caption).foregroundStyle(.red)
                         case .nonConfigure: Text("Non configuré").font(.caption).foregroundStyle(Palette.texte2)
                         case .inactif: Text("En attente").font(.caption).foregroundStyle(Palette.texte2)
