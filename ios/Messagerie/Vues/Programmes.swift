@@ -97,7 +97,6 @@ struct BandeauProgrammes: View {
                 }
             }
             .padding(.horizontal, 10).padding(.top, 4)
-            .accessibilityIdentifier("bandeau-programmes")
         }
     }
 }
