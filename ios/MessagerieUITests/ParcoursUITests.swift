@@ -133,11 +133,11 @@ final class ParcoursUITests: XCTestCase {
         let selectionner = app.buttons["Sélectionner plusieurs…"].firstMatch
         XCTAssertTrue(selectionner.waitForExistence(timeout: 5), "menu du message : Sélectionner plusieurs")
         selectionner.tap()
-        XCTAssertTrue(element("selection-copier").waitForExistence(timeout: 5), "barre de sélection")
+        XCTAssertTrue(element("selection-copier").firstMatch.waitForExistence(timeout: 5), "barre de sélection")
         let autres = app.descendants(matching: .any).matching(identifier: "choisir-message")
         if autres.count > 1 { autres.element(boundBy: autres.count - 2).tap() }
         capture("10b-selection-multiple")
-        element("selection-copier").tap()
+        element("selection-copier").firstMatch.tap()
         XCTAssertTrue(element("champ-message").firstMatch.waitForExistence(timeout: 5), "la saisie revient après Copier")
 
         // Envoi programmé : programmé dans 1 h puis annulé (rien n'est envoyé)
@@ -148,13 +148,13 @@ final class ParcoursUITests: XCTestCase {
         let prog = app.buttons["Programmer l'envoi…"].firstMatch
         XCTAssertTrue(prog.waitForExistence(timeout: 5), "menu : Programmer l'envoi")
         prog.tap()
-        XCTAssertTrue(element("valider-programme").waitForExistence(timeout: 5))
+        XCTAssertTrue(element("valider-programme").firstMatch.waitForExistence(timeout: 5))
         capture("10c-programmer")
-        element("valider-programme").tap()
-        XCTAssertTrue(element("annuler-programme").waitForExistence(timeout: 5), "message programmé affiché au-dessus de la saisie")
+        element("valider-programme").firstMatch.tap()
+        XCTAssertTrue(element("annuler-programme").firstMatch.waitForExistence(timeout: 5), "message programmé affiché au-dessus de la saisie")
         capture("10d-programme")
-        element("annuler-programme").tap()
-        XCTAssertFalse(element("annuler-programme").waitForExistence(timeout: 2), "programmation annulée")
+        element("annuler-programme").firstMatch.tap()
+        XCTAssertFalse(element("annuler-programme").firstMatch.waitForExistence(timeout: 2), "programmation annulée")
         let champT2 = element("champ-message").firstMatch
         champT2.tap()
         champT2.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 30))
@@ -189,8 +189,8 @@ final class ParcoursUITests: XCTestCase {
         element("nouveau").tap()
         XCTAssertTrue(element("nouveau-recherche").waitForExistence(timeout: 5))
         capture("14-nouveau-message")
-        element("nouveau-groupe").tap()
-        XCTAssertTrue(element("nom-groupe").waitForExistence(timeout: 5), "écran Nouveau groupe")
+        element("nouveau-groupe").firstMatch.tap()
+        XCTAssertTrue(element("nom-groupe").firstMatch.waitForExistence(timeout: 5), "écran Nouveau groupe")
         capture("14b-nouveau-groupe")
         retour()
         app.buttons["Fermer"].tap()
@@ -201,7 +201,7 @@ final class ParcoursUITests: XCTestCase {
         let plusieurs = app.buttons["Sélectionner plusieurs…"].firstMatch
         XCTAssertTrue(plusieurs.waitForExistence(timeout: 5), "menu : Sélectionner plusieurs")
         plusieurs.tap()
-        XCTAssertTrue(element("choix-épingler").waitForExistence(timeout: 5), "barre d'actions groupées")
+        XCTAssertTrue(element("choix-épingler").firstMatch.waitForExistence(timeout: 5), "barre d'actions groupées")
         capture("14c-selection-conversations")
         app.buttons["Annuler"].firstMatch.tap()
         for _ in 0..<4 { app.swipeDown() }
