@@ -12,6 +12,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.outlined.TextFormat
 import androidx.compose.material.icons.outlined.FormatBold
@@ -1476,10 +1477,13 @@ private fun Bulle(
             val gris = st.heure ?: MaterialTheme.colorScheme.onSurfaceVariant
             val lu = luParContact >= m.date && luParContact > 0
             val recu = lu || (recuParContact >= m.date && recuParContact > 0)
-            if (moi && st.accuses == Accuses.TEXTE) Text((if (lu) "Lu" else if (recu) "Distribué" else "Envoyé") + " · ", fontSize = 11.5.sp, color = gris)
+            if (moi && st.accuses == Accuses.TEXTE && (lu || recu || m.envoi == null)) Text((if (lu) "Lu" else if (recu) "Distribué" else "Envoyé") + " · ", fontSize = 11.5.sp, color = gris)
             Text(heure(m.date), fontSize = 11.5.sp, color = gris)
             if (moi && st.accuses == Accuses.CERCLES) { Spacer(Modifier.width(4.dp)); Accuse(st, lu, recu, gris) }
         }
+        // Envoi non confirmé par la passerelle (ex. Google Messages endormi sur le téléphone) : état discret
+        // sous votre message, à la place d'un faux message du contact ; disparaît dès que l'envoi est confirmé.
+        if (moi && m.envoi != null && (m.envoi == "echec" || (luParContact < m.date && recuParContact < m.date))) AlerteEnvoiBulle(m, c)
         // Fil de discussion : nombre de réponses, ouvert au toucher
         if (reponsesFil > 0) Text("💬 $reponsesFil réponse" + (if (reponsesFil > 1) "s" else "") + " dans le fil ›", fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold, color = c.source.teinte(),
@@ -2269,6 +2273,35 @@ private fun ActionSelection(icone: androidx.compose.ui.graphics.vector.ImageVect
         Spacer(Modifier.size(2.dp))
         Text(libelle, fontSize = 12.sp, color = couleur, maxLines = 1)
     }
+}
+
+/** « Envoi non confirmé » / « Non envoyé » sous un message, avec l'explication au toucher. */
+@Composable
+private fun AlerteEnvoiBulle(m: Message, c: Conversation) {
+    var details by remember { mutableStateOf(false) }
+    val echec = m.envoi == "echec"
+    val couleur = if (echec) MaterialTheme.colorScheme.error else Color(0xFFA04A0B)
+    val raison = fr.messagerie.unifiee.AlerteEnvoi.raison(m.envoiRaison)
+    Row(Modifier.padding(top = 2.dp, start = 4.dp, end = 4.dp).clip(RoundedCornerShape(10.dp))
+        .clickable { details = true }.heightIn(min = 44.dp).padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Outlined.ErrorOutline, null, tint = couleur, modifier = Modifier.size(14.dp))
+        Spacer(Modifier.width(4.dp))
+        Text((if (echec) "Non envoyé" else "Envoi non confirmé") + " · " + raison, fontSize = 12.sp, color = couleur)
+    }
+    if (details) AlertDialog(
+        onDismissRequest = { details = false },
+        title = { Text(if (echec) "Message non envoyé" else "Envoi non confirmé") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (echec) "La passerelle indique que ce message n'est pas parti : $raison."
+                    else "La passerelle n'a pas reçu la confirmation du téléphone à temps ($raison). Le message peut quand même partir plus tard : cet avertissement disparaît dès que l'envoi est confirmé.")
+                if (c.source == Source.SMS) Text("Sur le téléphone, ouvrez Google Messages pour vérifier que le message est parti. Pour éviter ces retards, désactivez l'optimisation de batterie de Google Messages (Paramètres > Applications > Google Messages > Batterie : autoriser l'activité en arrière-plan).")
+                m.envoiRaison?.let { Text("Message de la passerelle : $it", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+        },
+        confirmButton = { TextButton(onClick = { details = false }) { Text("OK") } },
+    )
 }
 
 /** Accusé d'un message envoyé, dessiné à la façon de la messagerie (coches ou cercles). */

@@ -694,6 +694,8 @@ class SyncPont(
         val reactions = ArrayList<Reaction>()
         val modifs = HashMap<String, JSONObject>()
         val votes = ArrayList<Vote>()
+        // Alertes d'envoi de la passerelle, par message visé (null = envoi confirmé), dans l'ordre d'arrivée
+        val alertes = LinkedHashMap<String, Pair<String, String>?>()
         for (e in evenements) {
             val eid = e.optString("event_id").takeIf { it.isNotEmpty() } ?: continue
             if (e.optString("type").endsWith("poll.response")) {
@@ -720,9 +722,18 @@ class SyncPont(
             }
             if (e.optString("type") == "com.beeper.message_send_status") {
                 // Statut d'envoi de la passerelle : « distribué » quand le téléphone du contact a reçu le message
-                val livre = e.optJSONObject("content")?.optJSONArray("delivered_to_users")
+                val ct = e.optJSONObject("content")
+                val livre = ct?.optJSONArray("delivered_to_users")
                 val ts = e.ts("origin_server_ts") ?: 0L
                 if (livre != null && livre.length() > 0 && ts > (recusParContacts[conv] ?: 0)) recusParContacts[conv] = ts
+                // Statut du message visé : SUCCESS efface une alerte précédente (message parti en retard),
+                // RETRIABLE / FAIL la pose (même si la passerelle n'envoie pas d'avis texte)
+                val cible = ct?.optJSONObject("m.relates_to")?.optString("event_id")?.takeIf { it.isNotEmpty() }
+                if (cible != null) when (ct.optString("status")) {
+                    "SUCCESS" -> alertes[cible] = null
+                    "RETRIABLE" -> alertes[cible] = "incertain" to ct.optString("message").ifEmpty { ct.optString("reason") }
+                    "FAIL" -> alertes[cible] = "echec" to ct.optString("message").ifEmpty { ct.optString("reason") }
+                }
                 continue
             }
             if (e.optString("type") == "m.room.redaction") {
@@ -736,6 +747,14 @@ class SyncPont(
                 val cible = rel.optString("event_id").takeIf { it.isNotEmpty() } ?: continue
                 val prec = modifs[cible]
                 if (prec == null || (e.ts("origin_server_ts") ?: 0L) >= (prec.ts("origin_server_ts") ?: 0L)) modifs[cible] = e
+                continue
+            }
+            // Avis de la passerelle « ⚠️ Your message may not have been bridged: … » : ce n'est pas un message
+            // du contact. Il devient un état discret sur votre message (et l'ancien avis archivé est effacé).
+            AlerteEnvoi.lire(e)?.let { (cible, etat) ->
+                // Un SUCCESS déjà reçu dans ce lot l'emporte ; réaction ou suppression : avis seulement masqué
+                if (etat.first.isNotEmpty() && (!alertes.containsKey(cible) || alertes[cible] != null)) alertes[cible] = etat
+                supprimes.add("${pont.source.id}:$eid")
                 continue
             }
             messageMatrix(e, info.membres, moi, "${pont.source.id}:$eid", conv)?.let { lot.add(it) }
@@ -761,6 +780,14 @@ class SyncPont(
         archive.supprimerMessages(supprimes)
         archive.enregistrerReactions(reactions)
         archive.enregistrerVotes(votes)
+        // Alertes d'envoi appliquées après l'enregistrement (le message visé peut être dans ce lot)
+        val alertesMaj = alertes.mapNotNull { (cible, etat) ->
+            val msg = archive.messageParCle("${pont.source.id}:$cible") ?: return@mapNotNull null
+            if (etat == null && msg.envoi == null) return@mapNotNull null
+            if (etat != null && msg.envoi == etat.first && msg.envoiRaison == etat.second) return@mapNotNull null
+            msg.copy(extra = Extra.avec(Extra.avec(msg.extra, "envoi", etat?.first), "envoiRaison", etat?.second?.ifEmpty { null }))
+        }
+        archive.enregistrerMessages(alertesMaj)
         return lot.size to nouveaux.size
     }
 
@@ -894,6 +921,43 @@ class SyncPont(
         val auteur = if (deMoi) "Vous" else membres[exp]?.replace(" (WA)", "") ?: "Quelqu'un"
         val extra = Extra.de("cite" to cite, "html" to html, "geo" to geo, "sondage" to sondage, "modifie" to modifie, "fil" to fil)
         return Message(cle, conv, ts, deMoi, auteur, texte, type, media, duree, extra)
+    }
+}
+
+/**
+ * Avis d'échec des passerelles mautrix (bridgev2) : m.notice du robot, en réponse au message visé,
+ * « ⚠️ Your message may not have been bridged: <raison> » (incertain) ou « … was not bridged: … » (échec).
+ */
+object AlerteEnvoi {
+    private val AVIS = Regex("""^\u26A0\uFE0F?\s*Your (message|reaction|redaction) (may not have been|was not) bridged:?\s*(.*)$""", RegexOption.DOT_MATCHES_ALL)
+
+    /** Clé du message visé (event_id) et état (« incertain » / « echec », raison), ou null si ce n'est pas un tel avis. */
+    fun lire(e: JSONObject): Pair<String, Pair<String, String>>? {
+        if (e.optString("type") != "m.room.message") return null
+        val c = e.optJSONObject("content") ?: return null
+        if (c.optString("msgtype") != "m.notice") return null
+        val r = AVIS.find(c.optString("body").trim()) ?: return null
+        val rel = c.optJSONObject("m.relates_to")
+        val cible = (rel?.optJSONObject("m.in_reply_to")?.optString("event_id")?.takeIf { it.isNotEmpty() }
+            ?: rel?.optString("event_id")?.takeIf { it.isNotEmpty() }) ?: return null
+        // Réaction ou suppression non transmise : l'avis est masqué, sans état sur le message
+        if (r.groupValues[1] != "message") return cible to ("" to "")
+        return cible to ((if (r.groupValues[2] == "was not") "echec" else "incertain") to r.groupValues[3].trim())
+    }
+
+    /** Raison en français, pour l'affichage. */
+    fun raison(anglais: String?): String {
+        val t = anglais.orEmpty()
+        return when {
+            t.contains("Google Messages app is not responding", true) -> "Google Messages ne répond pas sur le téléphone"
+            t.contains("phone is not responding", true) -> "le téléphone ne répond pas"
+            t.contains("no SIM", true) || t.contains("SIM card", true) -> "aucune carte SIM détectée sur le téléphone"
+            t.contains("not logged in", true) || t.contains("logged out", true) -> "la passerelle n'est plus connectée au compte"
+            t.contains("timed out", true) || t.contains("timeout", true) -> "délai dépassé"
+            t.contains("too large", true) -> "fichier trop lourd"
+            t.contains("not supported", true) || t.contains("unsupported", true) -> "non pris en charge par cette messagerie"
+            else -> "la passerelle n'a pas confirmé l'envoi"
+        }
     }
 }
 

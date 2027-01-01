@@ -40,6 +40,10 @@ data class Message(
     /** Position partagée : « geo:lat,lon ». */
     val geo: String? get() = x?.optString("geo")?.takeIf { it.isNotEmpty() }
     val modifie: Boolean get() = x?.optBoolean("modifie") == true
+    /** Envoi signalé par la passerelle : « incertain » (non confirmé) ou « echec » ; disparaît quand l'envoi est confirmé. */
+    val envoi: String? get() = x?.optString("envoi")?.takeIf { it.isNotEmpty() }
+    /** Raison donnée par la passerelle (texte d'origine, en anglais). */
+    val envoiRaison: String? get() = x?.optString("envoiRaison")?.takeIf { it.isNotEmpty() }
     /** Fil de discussion (Element) ou sujet (Telegram) : clé du premier message du fil. */
     val fil: String? get() = x?.optString("fil")?.takeIf { it.isNotEmpty() }
     /** Sondage : question, réponses (id → texte), choix multiples, format (« msc3381 » ou « stable »). */

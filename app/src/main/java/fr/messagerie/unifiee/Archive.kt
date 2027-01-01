@@ -10,7 +10,7 @@ import android.database.sqlite.SQLiteOpenHelper
  * Archive permanente de tous les messages (toutes sources), avec recherche plein texte,
  * et état local (lu / non lu, à traiter, sourdine, résumés IA). Fichier privé de l'appli.
  */
-class Archive(context: Context) : SQLiteOpenHelper(context, "archive.db", null, 5) {
+class Archive(context: Context) : SQLiteOpenHelper(context, "archive.db", null, 6) {
 
     override fun onConfigure(db: SQLiteDatabase) {
         db.enableWriteAheadLogging()
@@ -67,6 +67,12 @@ class Archive(context: Context) : SQLiteOpenHelper(context, "archive.db", null, 
             creerComplements(db)
         }
         if (ancienne < 5) creerProgrammes(db)
+        // v6 : les avis « ⚠️ Your message may not have been bridged » de la passerelle ne sont plus des messages
+        if (ancienne < 6) runCatching {
+            val clause = "texte LIKE '⚠%Your message%bridged%' AND de_moi = 0"
+            db.execSQL("DELETE FROM recherche WHERE cle IN (SELECT cle FROM messages WHERE $clause)")
+            db.execSQL("DELETE FROM messages WHERE $clause")
+        }
     }
 
     private inline fun <T> Cursor.lignes(f: (Cursor) -> T): List<T> = use { c ->
