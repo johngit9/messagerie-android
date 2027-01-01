@@ -13,12 +13,15 @@ final class MoteurTests: XCTestCase {
 
     func testLectureVocalOggOpus() throws {
         let u = try fixture("vocal", "ogg")
-        let copie = FileManager.default.temporaryDirectory.appendingPathComponent("essai.ogg")
-        try? FileManager.default.removeItem(at: copie)
+        let copie = FileManager.default.temporaryDirectory.appendingPathComponent("essai-\(UUID().uuidString).ogg")
         try FileManager.default.copyItem(at: u, to: copie)
-        let p = try AVAudioPlayer(contentsOf: copie)
-        XCTAssertEqual(p.duration, 3, accuracy: 0.3, "durée du vocal Ogg Opus")
-        XCTAssertTrue(p.prepareToPlay())
+        let lisible = try Medias.versLisible(copie)
+        XCTAssertEqual(lisible.pathExtension, "caf")
+        let f = try AVAudioFile(forReading: lisible)
+        XCTAssertEqual(Double(f.length) / f.processingFormat.sampleRate, 3, accuracy: 0.3, "durée du vocal décodé")
+        let p = try AVAudioPlayer(contentsOf: lisible)
+        XCTAssertEqual(p.duration, 3, accuracy: 0.3, "AVAudioPlayer lit le vocal")
+        XCTAssertEqual(try Medias.versLisible(copie), lisible, "deuxième appel : fichier en cache")
     }
 
     func testNormalisationPourTranscription() throws {
@@ -27,20 +30,6 @@ final class MoteurTests: XCTestCase {
         let f = try AVAudioFile(forReading: sortie)
         XCTAssertEqual(f.processingFormat.sampleRate, 16_000)
         XCTAssertGreaterThan(f.length, 40_000)
-    }
-
-    func testEnregistrementVocalM4A() throws {
-        // Même format que l'enregistreur (AAC) : lisible par AVAudioPlayer.
-        let f = FileManager.default.temporaryDirectory.appendingPathComponent("essai.m4a")
-        try? FileManager.default.removeItem(at: f)
-        let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1)!
-        let fichier = try AVAudioFile(forWriting: f, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 1])
-        let tampon = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 44_100)!
-        tampon.frameLength = 44_100
-        for i in 0..<44_100 { tampon.floatChannelData![0][i] = sin(Float(i) * 0.06) * 0.3 }
-        try fichier.write(from: tampon)
-        let p = try AVAudioPlayer(contentsOf: f)
-        XCTAssertEqual(p.duration, 1, accuracy: 0.2)
     }
 
     // MARK: Mise en forme

@@ -46,6 +46,28 @@ enum Medias {
         return t
     }
     static func viderCache() { try? FileManager.default.removeItem(at: dossier) }
+
+    /// Version lisible par AVAudioPlayer d'un vocal : les Ogg Opus des passerelles sont décodés une fois
+    /// en PCM (.caf, même fréquence) et gardés en cache à côté de l'original.
+    static func versLisible(_ url: URL) throws -> URL {
+        let ext = url.pathExtension.lowercased()
+        guard ["ogg", "oga", "opus", "amr", "3gp", "webm"].contains(ext) else { return url }
+        let sortie = url.deletingPathExtension().appendingPathExtension("lisible.caf")
+        if FileManager.default.fileExists(atPath: sortie.path) { return sortie }
+        let src = try AVAudioFile(forReading: url)
+        let format = src.processingFormat
+        let temp = sortie.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".caf")
+        let dest = try AVAudioFile(forWriting: temp, settings: format.settings, commonFormat: format.commonFormat, interleaved: format.isInterleaved)
+        guard let tampon = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16_384) else { throw CocoaError(.fileReadCorruptFile) }
+        while true {
+            do { try src.read(into: tampon, frameCount: 16_384) } catch { break }
+            if tampon.frameLength == 0 { break }
+            try dest.write(from: tampon)
+        }
+        try? FileManager.default.removeItem(at: sortie)
+        try FileManager.default.moveItem(at: temp, to: sortie)
+        return sortie
+    }
 }
 
 /// Lecture des vocaux (un seul à la fois), avec vitesse et haut-parleur / écouteur.
@@ -71,7 +93,12 @@ final class Lecteur: NSObject, AVAudioPlayerDelegate {
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
             try AVAudioSession.sharedInstance().setActive(true)
-            let l = try AVAudioPlayer(contentsOf: fichier)
+            let l: AVAudioPlayer
+            if let direct = try? AVAudioPlayer(contentsOf: fichier), direct.duration > 0, !["ogg", "oga", "opus"].contains(fichier.pathExtension.lowercased()) {
+                l = direct
+            } else {
+                l = try AVAudioPlayer(contentsOf: try Medias.versLisible(fichier))
+            }
             l.delegate = self
             l.enableRate = true
             l.rate = vitesse

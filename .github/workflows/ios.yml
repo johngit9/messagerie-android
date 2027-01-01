@@ -49,7 +49,7 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild build-for-testing -project Messagerie.xcodeproj -scheme Messagerie \
-            -destination "id=$SIMU" -derivedDataPath build CODE_SIGNING_ALLOWED=NO | tee compilation.log | grep -E "error:|warning: .*(deprecated|will never)|BUILD|\*\*" || true
+            -destination "id=$SIMU" -derivedDataPath build CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO | tee compilation.log | grep -E "error:|warning: .*(deprecated|will never)|BUILD|\*\*" || true
           grep -q "TEST BUILD SUCCEEDED" compilation.log || { grep -E "error:" -A3 compilation.log | head -200; exit 1; }
 
       - name: Démarrer le serveur simulé
@@ -69,7 +69,10 @@ jobs:
 
       - name: Vérifier les règles d'envoi et de discrétion
         if: always() && steps.serveur.outcome == 'success'
-        run: python3 Outils/controler-journal.py 8765
+        run: |
+          echo "--- 80 dernières lignes du serveur simulé ---"
+          tail -80 serveur-simule.log
+          python3 Outils/controler-journal.py 8765
 
       - name: Extraire les captures d'écran
         if: always()
@@ -77,6 +80,13 @@ jobs:
           mkdir -p captures
           xcrun xcresulttool export attachments --path Resultats.xcresult --output-path captures || true
           ls -la captures | head -60
+          python3 -c "import json;m=json.load(open('captures/manifest.json'));[print('NOM',a.get('exportedFileName'),a.get('suggestedHumanReadableName')) for t in m for a in t.get('attachments',[])]" || true
+          # Vignettes JPEG dans le journal (relecture des écrans sans télécharger l'artefact)
+          for f in captures/*.png; do
+            [ -f "$f" ] || continue
+            sips -s format jpeg -s formatOptions 55 --resampleWidth 360 "$f" --out /tmp/v.jpg >/dev/null 2>&1 || continue
+            echo "CAPTURE $(basename "$f") $(base64 -i /tmp/v.jpg | tr -d '\n')"
+          done
 
       - name: IPA non signée (SideStore / AltStore)
         if: always() && steps.compiler.outcome == 'success'
