@@ -10,6 +10,7 @@ struct ApercuLien: View {
     let fond: Color
     @State private var apercu: ApercusLiens.Apercu?
     @State private var chargement = false
+    @State private var echec = false
     @Environment(\.openURL) private var ouvrirURL
 
     var body: some View {
@@ -29,11 +30,11 @@ struct ApercuLien: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Aperçu du lien : " + (a.titre ?? url.host() ?? ""))
-            } else if !automatique {
+            } else if !automatique || echec {
                 Button { Task { await charger() } } label: {
                     HStack(spacing: 6) {
                         Text(url.host() ?? "").font(.caption.weight(.bold))
-                        Text(chargement ? "Chargement…" : "Aperçu").font(.caption)
+                        Text(chargement ? "Chargement…" : echec ? "Réessayer l'aperçu" : "Aperçu").font(.caption)
                     }
                     .foregroundStyle(couleurTexte)
                     .padding(.horizontal, 8).frame(minHeight: 30).background(Capsule().fill(fond))
@@ -49,6 +50,7 @@ struct ApercuLien: View {
         if let a = ApercusLiens.enCache(url) { apercu = a; return }
         chargement = true; defer { chargement = false }
         apercu = await ApercusLiens.charger(url)
+        echec = apercu == nil
     }
 }
 

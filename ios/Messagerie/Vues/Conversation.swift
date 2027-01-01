@@ -377,7 +377,7 @@ struct EnteteConversation: View {
                 }
                 if let e = epingle {
                     Button { allerA(e.cle) } label: {
-                        Label { Text(apercuMessage(e)).lineLimit(1) } icon: { Image(systemName: "pin.fill") }
+                        Label { Text(Self.sansMarques(apercuMessage(e))).lineLimit(1) } icon: { Image(systemName: "pin.fill") }
                             .font(.caption).foregroundStyle(Palette.texte).frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .buttonStyle(.plain).accessibilityLabel("Message épinglé : " + apercuMessage(e))
@@ -391,6 +391,11 @@ struct EnteteConversation: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(.bar)
         }
+    }
+
+    /// Texte sans les marques de mise en forme (**gras**, __souligné__, ~~barré~~).
+    static func sansMarques(_ t: String) -> String {
+        ["**", "__", "~~", "`"].reduce(t) { $0.replacingOccurrences(of: $1, with: "") }
     }
 
     static func duree(_ ms: Int64) -> String {
