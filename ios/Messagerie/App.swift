@@ -86,7 +86,8 @@ struct RacineView: View {
         .onAppear {
             if let cle = moteur.aOuvrir { moteur.aOuvrir = nil; chemin.append(Route.conversation(cle)) }
             // Pas de demande d'autorisation pendant les tests automatiques (l'alerte bloquerait l'écran).
-            let enTest = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+            let env = ProcessInfo.processInfo.environment
+            let enTest = env["XCTestConfigurationFilePath"] != nil || env["MESSAGERIE_CONFIG_TEST"] != nil
             Task {
                 if moteur.cfg.notifications && !enTest { _ = await Notifications.demanderAutorisation() }
                 await moteur.chargerCarnet(demander: !enTest)
