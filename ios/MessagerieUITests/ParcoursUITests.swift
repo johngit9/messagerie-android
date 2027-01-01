@@ -212,7 +212,10 @@ final class ParcoursUITests: XCTestCase {
         sleep(1)
         capture("16-confidentialite")
         retour()
-        app.buttons["État des messageries"].tap()
+        XCTAssertTrue(app.navigationBars["Réglages"].waitForExistence(timeout: 5))
+        let etat = app.buttons["État des messageries"]
+        for _ in 0..<5 where !(etat.exists && etat.isHittable) { app.swipeUp() }
+        etat.tap()
         sleep(1)
         capture("17-etat-messageries")
     }
