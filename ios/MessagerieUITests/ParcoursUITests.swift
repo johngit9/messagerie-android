@@ -11,10 +11,8 @@ final class ParcoursUITests: XCTestCase {
         continueAfterFailure = true
         app = XCUIApplication()
         app.launchEnvironment["MESSAGERIE_CONFIG_TEST"] = Self.config
-        addUIInterruptionMonitor(withDescription: "Autorisations") { alerte in
-            for b in ["Autoriser", "Allow", "OK", "Autoriser une fois", "Allow Once"] where alerte.buttons[b].exists { alerte.buttons[b].tap(); return true }
-            return false
-        }
+        // Aucune demande d'autorisation pendant les tests (l'appli les saute sous XCTest) : pas de moniteur d'alertes,
+        // qui faisait échouer au hasard les recherches d'éléments.
     }
 
     private func capture(_ nom: String) {
