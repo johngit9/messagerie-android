@@ -47,8 +47,29 @@ struct ConversationView: View {
         .avecAnnonces()
     }
 
-    @ViewBuilder
     private func contenu(_ c: Conversation) -> some View {
+        let base = fil(c)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { barre(c) }
+            .searchable(text: $recherche, isPresented: $rechercheOuverte, placement: .navigationBarDrawer, prompt: "Rechercher dans la discussion")
+        return dialogues(feuilles(base, c), c)
+            .task(id: moteur.version) { charger(c) }
+            .onAppear {
+                moteur.convOuverte = c.cle
+                texte = moteur.brouillon(c.cle)
+                moteur.marquerLue(c)
+                moteur.actualiserAccusesElement(c)
+                Task { if await moteur.recupererReactions(c) { charger(c) } }
+            }
+            .onDisappear {
+                if moteur.convOuverte == c.cle { moteur.convOuverte = nil }
+                if enModification == nil { moteur.garderBrouillon(c.cle, texte) }
+            }
+            .onChange(of: c.derniere) { _, _ in moteur.marquerLue(c); moteur.actualiserAccusesElement(c) }
+            .onChange(of: texte) { _, t in if enModification == nil { moteur.garderBrouillon(c.cle, t) } }
+    }
+
+    private func fil(_ c: Conversation) -> some View {
         ScrollViewReader { defil in
             ScrollView {
                 LazyVStack(spacing: 2) {
@@ -57,21 +78,10 @@ struct ConversationView: View {
                     }
                     if let s = moteur.synthese(c), recherche.isEmpty { CarteSynthese(c: c, s: s) { texte = $0 }.padding(.bottom, 8) }
                     let liste = filtres
+                    let dernierMoi = liste.last(where: \.deMoi)?.cle
+                    let acts = actions(c)
                     ForEach(Array(liste.enumerated()), id: \.element.cle) { i, m in
-                        let prec = i > 0 ? liste[i - 1] : nil
-                        let suiv = i + 1 < liste.count ? liste[i + 1] : nil
-                        if prec == nil || Dates.jour(prec!.date) != Dates.jour(m.date) {
-                            Text(Dates.jour(m.date).capitalized).font(.caption.weight(.semibold)).foregroundStyle(Palette.texte2)
-                                .padding(.horizontal, 10).padding(.vertical, 4).background(Capsule().fill(Palette.carte)).padding(.vertical, 8)
-                        }
-                        let debutBloc = prec == nil || prec!.deMoi != m.deMoi || prec!.auteur != m.auteur || m.date - prec!.date > 600_000
-                        let finBloc = suiv == nil || suiv!.deMoi != m.deMoi || suiv!.auteur != m.auteur || suiv!.date - m.date > 600_000
-                        LigneMessage(m: m, c: c, debutBloc: debutBloc, finBloc: finBloc,
-                                     reactions: reactions[m.cle] ?? [], maReaction: mesReactions[m.cle], votes: votes[m.cle] ?? [],
-                                     favori: favoris.contains(m.cle), surligne: surligne == m.cle, dernierDeMoi: m.cle == liste.last(where: \.deMoi)?.cle,
-                                     actions: actions(c))
-                            .id(m.cle)
-                            .padding(.top, debutBloc ? 6 : 0)
+                        ligne(liste, i, m, c, dernierMoi, acts)
                     }
                     if let lecteurs = moteur.lecteurs[c.cle], c.estGroupe, !lecteurs.isEmpty, let dernier = liste.last, dernier.deMoi {
                         let ont = lecteurs.filter { $0.ts >= dernier.date }
@@ -100,46 +110,69 @@ struct ConversationView: View {
                 }
             }
         }
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                Button { infos = true } label: {
-                    HStack(spacing: 8) {
-                        Avatar(c: c, taille: 32)
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(moteur.nom(c)).font(.headline).foregroundStyle(Palette.texte).lineLimit(1).minimumScaleFactor(0.75)
-                            Text(moteur.libelleSource(c) + (c.estGroupe ? " · groupe" : "")).font(.caption2).foregroundStyle(c.source.couleur)
-                        }
+    }
+
+    @ViewBuilder
+    private func ligne(_ liste: [Message], _ i: Int, _ m: Message, _ c: Conversation, _ dernierMoi: String?, _ acts: ActionsMessage) -> some View {
+        let prec: Message? = i > 0 ? liste[i - 1] : nil
+        let suiv: Message? = i + 1 < liste.count ? liste[i + 1] : nil
+        let nouveauJour: Bool = prec.map { Dates.jour($0.date) != Dates.jour(m.date) } ?? true
+        let debutBloc: Bool = prec.map { p in p.deMoi != m.deMoi || p.auteur != m.auteur || m.date - p.date > 600_000 } ?? true
+        let finBloc: Bool = suiv.map { n in n.deMoi != m.deMoi || n.auteur != m.auteur || n.date - m.date > 600_000 } ?? true
+        if nouveauJour {
+            Text(Dates.jour(m.date).capitalized).font(.caption.weight(.semibold)).foregroundStyle(Palette.texte2)
+                .padding(.horizontal, 10).padding(.vertical, 4).background(Capsule().fill(Palette.carte)).padding(.vertical, 8)
+        }
+        LigneMessage(m: m, c: c, debutBloc: debutBloc, finBloc: finBloc,
+                     reactions: reactions[m.cle] ?? [], maReaction: mesReactions[m.cle], votes: votes[m.cle] ?? [],
+                     favori: favoris.contains(m.cle), surligne: surligne == m.cle, dernierDeMoi: m.cle == dernierMoi,
+                     actions: acts)
+            .id(m.cle)
+            .padding(.top, debutBloc ? 6 : 0)
+    }
+
+    @ToolbarContentBuilder
+    private func barre(_ c: Conversation) -> some ToolbarContent {
+        ToolbarItem(placement: .principal) {
+            Button { infos = true } label: {
+                HStack(spacing: 8) {
+                    Avatar(c: c, taille: 32)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(moteur.nom(c)).font(.headline).foregroundStyle(Palette.texte).lineLimit(1).minimumScaleFactor(0.75)
+                        Text(moteur.libelleSource(c) + (c.estGroupe ? " · groupe" : "")).font(.caption2).foregroundStyle(c.source.couleur)
                     }
                 }
-                .accessibilityIdentifier("titre-conversation")
             }
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button { rechercheOuverte.toggle(); if !rechercheOuverte { recherche = "" } } label: { Image(systemName: "magnifyingglass") }
-                    .accessibilityLabel("Rechercher dans la discussion")
-                Menu {
-                    if let u = c.source.appliOfficielle {
-                        Button { ouvrirURL(u) } label: { Label("Ouvrir \(c.source.rawValue)", systemImage: "arrow.up.forward.app") }
-                    }
-                    Button { texte += (texte.isEmpty ? "" : " ") + moteur.cfg.jitsi + "/Messagerie-" + UUID().uuidString.prefix(8) } label: {
-                        Label("Appel vidéo (lien Jitsi)", systemImage: "video")
-                    }
-                    Picker("Statut", selection: Binding(get: { moteur.statutChoisi(c) }, set: { moteur.choisirStatut(c, $0) })) {
-                        Text("Réponse attendue").tag(Moteur.Statut.attendue)
-                        Text("Pas de réponse attendue").tag(Moteur.Statut.aucune)
-                        Text("Automatique").tag(Moteur.Statut.auto)
-                    }
-                    if moteur.cfg.ollamaConfigure {
-                        Button { moteur.regenerer(c) } label: { Label("Refaire le résumé IA", systemImage: "sparkles") }
-                    }
-                    Button { moteur.marquerNonLue(c) } label: { Label("Marquer comme non lu", systemImage: "envelope.badge") }
-                    Button { infos = true } label: { Label("Infos", systemImage: "info.circle") }
-                    Button { exporter(c) } label: { Label("Exporter en texte", systemImage: "square.and.arrow.up") }
-                } label: { Image(systemName: "ellipsis.circle") }
-                .accessibilityLabel("Plus")
-            }
+            .accessibilityIdentifier("titre-conversation")
         }
-        .searchable(text: $recherche, isPresented: $rechercheOuverte, placement: .navigationBarDrawer, prompt: "Rechercher dans la discussion")
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            Button { rechercheOuverte.toggle(); if !rechercheOuverte { recherche = "" } } label: { Image(systemName: "magnifyingglass") }
+                .accessibilityLabel("Rechercher dans la discussion")
+            Menu {
+                if let u = c.source.appliOfficielle {
+                    Button { ouvrirURL(u) } label: { Label("Ouvrir \(c.source.rawValue)", systemImage: "arrow.up.forward.app") }
+                }
+                Button { texte += (texte.isEmpty ? "" : " ") + moteur.cfg.jitsi + "/Messagerie-" + UUID().uuidString.prefix(8) } label: {
+                    Label("Appel vidéo (lien Jitsi)", systemImage: "video")
+                }
+                Picker("Statut", selection: Binding(get: { moteur.statutChoisi(c) }, set: { moteur.choisirStatut(c, $0) })) {
+                    Text("Réponse attendue").tag(Moteur.Statut.attendue)
+                    Text("Pas de réponse attendue").tag(Moteur.Statut.aucune)
+                    Text("Automatique").tag(Moteur.Statut.auto)
+                }
+                if moteur.cfg.ollamaConfigure {
+                    Button { moteur.regenerer(c) } label: { Label("Refaire le résumé IA", systemImage: "sparkles") }
+                }
+                Button { moteur.marquerNonLue(c) } label: { Label("Marquer comme non lu", systemImage: "envelope.badge") }
+                Button { infos = true } label: { Label("Infos", systemImage: "info.circle") }
+                Button { exporter(c) } label: { Label("Exporter en texte", systemImage: "square.and.arrow.up") }
+            } label: { Image(systemName: "ellipsis.circle") }
+            .accessibilityLabel("Plus")
+        }
+    }
+
+    private func feuilles<V: View>(_ v: V, _ c: Conversation) -> some View {
+        v
         .sheet(isPresented: $infos) { NavigationStack { InfosConversationView(cle: cle) } }
         .sheet(item: Binding(get: { aTransferer.map { ElementId(m: $0) } }, set: { aTransferer = $0?.m })) { e in
             ChoixConversation(titre: "Transférer à…") { dest in
@@ -148,6 +181,10 @@ struct ConversationView: View {
             }
         }
         .sheet(item: $apercu) { u in ApercuFichier(url: u).ignoresSafeArea() }
+    }
+
+    private func dialogues<V: View>(_ v: V, _ c: Conversation) -> some View {
+        v
         .confirmationDialog("Supprimer ce message ?", isPresented: Binding(get: { aSupprimer != nil }, set: { if !$0 { aSupprimer = nil } }), titleVisibility: .visible, presenting: aSupprimer) { m in
             if moteur.supprimablePourTous(m, c) {
                 Button("Supprimer pour tout le monde", role: .destructive) {
@@ -168,20 +205,6 @@ struct ConversationView: View {
             }
             .presentationDetents([.medium])
         }
-        .task(id: moteur.version) { charger(c) }
-        .onAppear {
-            moteur.convOuverte = c.cle
-            texte = moteur.brouillon(c.cle)
-            moteur.marquerLue(c)
-            moteur.actualiserAccusesElement(c)
-            Task { if await moteur.recupererReactions(c) { charger(c) } }
-        }
-        .onDisappear {
-            if moteur.convOuverte == c.cle { moteur.convOuverte = nil }
-            if enModification == nil { moteur.garderBrouillon(c.cle, texte) }
-        }
-        .onChange(of: c.derniere) { _, _ in moteur.marquerLue(c); moteur.actualiserAccusesElement(c) }
-        .onChange(of: texte) { _, t in if enModification == nil { moteur.garderBrouillon(c.cle, t) } }
     }
 
     private var filtres: [Message] {

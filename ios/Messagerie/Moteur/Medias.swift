@@ -119,7 +119,7 @@ final class Enregistreur {
         let ok = await AVAudioApplication.requestRecordPermission()
         guard ok else { return "Micro refusé : autorisez-le dans Réglages > Messagerie." }
         do {
-            try AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
+            try AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
             try AVAudioSession.sharedInstance().setActive(true)
             let f = FileManager.default.temporaryDirectory.appendingPathComponent("Message vocal \(Int(Date().timeIntervalSince1970)).m4a")
             let r = try AVAudioRecorder(url: f, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 1,
