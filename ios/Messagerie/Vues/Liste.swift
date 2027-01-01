@@ -62,6 +62,74 @@ struct ListeView: View {
         }
     }
 
+    @ViewBuilder private func ligne(_ c: Conversation) -> some View {
+        HStack(spacing: 8) {
+            if let ch = choix {
+                Image(systemName: ch.contains(c.cle) ? "checkmark.circle.fill" : "circle").font(.title3)
+                    .foregroundStyle(ch.contains(c.cle) ? Palette.accent : Palette.texte2)
+            }
+            LigneConversation(c: c)
+        }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if var ch = choix {
+                    if ch.contains(c.cle) { ch.remove(c.cle) } else { ch.insert(c.cle) }
+                    choix = ch
+                } else { chemin.append(Route.conversation(c.cle)) }
+            }
+            .accessibilityAddTraits(choix?.contains(c.cle) == true ? .isSelected : [])
+            .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
+            .listRowBackground(Color.clear).listRowSeparator(.hidden)
+            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                Button { withAnimation { moteur.estNonLue(c) ? moteur.marquerLue(c) : moteur.marquerNonLue(c) } } label: {
+                    Label(moteur.estNonLue(c) ? "Lu" : "Non lu", systemImage: moteur.estNonLue(c) ? "envelope.open" : "envelope.badge")
+                }.tint(Palette.accent)
+                Button { withAnimation { moteur.basculerEpingle(c) } } label: {
+                    Label(moteur.estEpinglee(c) ? "Détacher" : "Épingler", systemImage: moteur.estEpinglee(c) ? "pin.slash" : "pin")
+                }.tint(.orange)
+            }
+            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                Button { withAnimation { moteur.basculerArchive(c) } } label: {
+                    Label(moteur.estArchivee(c) ? "Désarchiver" : "Archiver", systemImage: "archivebox")
+                }.tint(.gray)
+                Button { withAnimation { moteur.mettreATraiter(c, !moteur.aTraiter(c)) } } label: {
+                    Label(moteur.aTraiter(c) ? "Traitée" : "À traiter", systemImage: moteur.aTraiter(c) ? "checkmark.circle" : "flag")
+                }.tint(Palette.attenteTexte)
+            }
+            .contextMenu {
+                if choix == nil {
+                    MenuConversation(c: c, aSupprimer: $aSupprimer, aQuitter: $aQuitter)
+                    Button { choix = [c.cle] } label: { Label("Sélectionner plusieurs…", systemImage: "checkmark.circle") }
+                }
+            }
+    }
+
+    @ViewBuilder private var sectionResultats: some View {
+    if !recherche.isEmpty && !resultats.isEmpty {
+        Section {
+            ForEach(resultatsFiltres) { m in
+                Button { chemin.append(Route.conversationSur(m.conv, m.cle)) } label: { LigneResultat(m: m) }
+                    .listRowBackground(Palette.carte)
+            }
+        } header: {
+            HStack {
+                Text("Dans les messages")
+                Spacer()
+                Menu {
+                    Picker("Période", selection: $periode) {
+                        Text("Toutes les dates").tag(0); Text("7 derniers jours").tag(7); Text("30 derniers jours").tag(30); Text("Cette année").tag(365)
+                    }
+                    Toggle("Avec pièce jointe", isOn: $avecPieceJointe)
+                } label: {
+                    Label("Filtres", systemImage: periode > 0 || avecPieceJointe ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                        .font(.caption).frame(minHeight: 44)
+                }
+                .accessibilityIdentifier("filtres-recherche")
+            }
+        }
+    }
+    }
+
     private var resultatsFiltres: [Message] {
         let limite = periode > 0 ? maintenantMs() - Int64(periode) * 86_400_000 : 0
         return resultats.filter { $0.date >= limite && (!avecPieceJointe || ["image", "video", "audio", "fichier"].contains($0.type)) }
@@ -115,7 +183,7 @@ struct ListeView: View {
         source = nil; recherche = ""; dossier = dos
     }
 
-    var body: some View {
+    @ViewBuilder private var contenu: some View {
         List {
             Section {
                 EnteteListe(dossier: $dossier, source: $source, recherche: $recherche, compte: compte, sources: sourcesActives)
@@ -147,70 +215,8 @@ struct ListeView: View {
                 EtatVide(dossier: dossier, configure: moteur.cfg.configure, enCours: moteur.enCours)
                     .listRowBackground(Color.clear).listRowSeparator(.hidden)
             }
-            ForEach(l) { c in
-                HStack(spacing: 8) {
-                    if let ch = choix {
-                        Image(systemName: ch.contains(c.cle) ? "checkmark.circle.fill" : "circle").font(.title3)
-                            .foregroundStyle(ch.contains(c.cle) ? Palette.accent : Palette.texte2)
-                    }
-                    LigneConversation(c: c)
-                }
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        if var ch = choix {
-                            if ch.contains(c.cle) { ch.remove(c.cle) } else { ch.insert(c.cle) }
-                            choix = ch
-                        } else { chemin.append(Route.conversation(c.cle)) }
-                    }
-                    .accessibilityAddTraits(choix?.contains(c.cle) == true ? .isSelected : [])
-                    .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
-                    .listRowBackground(Color.clear).listRowSeparator(.hidden)
-                    .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                        Button { withAnimation { moteur.estNonLue(c) ? moteur.marquerLue(c) : moteur.marquerNonLue(c) } } label: {
-                            Label(moteur.estNonLue(c) ? "Lu" : "Non lu", systemImage: moteur.estNonLue(c) ? "envelope.open" : "envelope.badge")
-                        }.tint(Palette.accent)
-                        Button { withAnimation { moteur.basculerEpingle(c) } } label: {
-                            Label(moteur.estEpinglee(c) ? "Détacher" : "Épingler", systemImage: moteur.estEpinglee(c) ? "pin.slash" : "pin")
-                        }.tint(.orange)
-                    }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                        Button { withAnimation { moteur.basculerArchive(c) } } label: {
-                            Label(moteur.estArchivee(c) ? "Désarchiver" : "Archiver", systemImage: "archivebox")
-                        }.tint(.gray)
-                        Button { withAnimation { moteur.mettreATraiter(c, !moteur.aTraiter(c)) } } label: {
-                            Label(moteur.aTraiter(c) ? "Traitée" : "À traiter", systemImage: moteur.aTraiter(c) ? "checkmark.circle" : "flag")
-                        }.tint(Palette.attenteTexte)
-                    }
-                    .contextMenu {
-                        if choix == nil {
-                            MenuConversation(c: c, aSupprimer: $aSupprimer, aQuitter: $aQuitter)
-                            Button { choix = [c.cle] } label: { Label("Sélectionner plusieurs…", systemImage: "checkmark.circle") }
-                        }
-                    }
-            }
-            if !recherche.isEmpty && !resultats.isEmpty {
-                Section {
-                    ForEach(resultatsFiltres) { m in
-                        Button { chemin.append(Route.conversationSur(m.conv, m.cle)) } label: { LigneResultat(m: m) }
-                            .listRowBackground(Palette.carte)
-                    }
-                } header: {
-                    HStack {
-                        Text("Dans les messages")
-                        Spacer()
-                        Menu {
-                            Picker("Période", selection: $periode) {
-                                Text("Toutes les dates").tag(0); Text("7 derniers jours").tag(7); Text("30 derniers jours").tag(30); Text("Cette année").tag(365)
-                            }
-                            Toggle("Avec pièce jointe", isOn: $avecPieceJointe)
-                        } label: {
-                            Label("Filtres", systemImage: periode > 0 || avecPieceJointe ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
-                                .font(.caption).frame(minHeight: 44)
-                        }
-                        .accessibilityIdentifier("filtres-recherche")
-                    }
-                }
-            }
+            ForEach(l) { c in ligne(c) }
+            sectionResultats
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
@@ -238,6 +244,10 @@ struct ListeView: View {
                 }
             }
         }
+    }
+
+    var body: some View {
+        contenu
         .safeAreaInset(edge: .bottom) {
             if let ch = choix { barreChoix(ch) }
         }
