@@ -84,6 +84,13 @@ struct Avatar: View {
             .frame(width: taille, height: taille).clipShape(Circle())
             LogoSource(source: c.source, taille: taille * 0.38).offset(x: 2, y: 2)
         }
+        .overlay(alignment: .topTrailing) {
+            // Présence du contact (lecture seule, là où la messagerie la transmet)
+            if let p = moteur.presences[c.cle] {
+                Circle().fill(p == "online" ? Color.green : Color.orange).frame(width: taille * 0.24, height: taille * 0.24)
+                    .overlay(Circle().stroke(Palette.fond, lineWidth: 2))
+            }
+        }
         .task(id: c.cle) {
             guard let mxc = moteur.avatar(c) else { return }
             if let u = await moteur.miniature(mxc, taille: 128), let d = try? Data(contentsOf: u) { image = UIImage(data: d) }

@@ -17,6 +17,11 @@ struct ListeView: View {
     @State private var nouveau = false
     @State private var aSupprimer: Conversation?
     @State private var aQuitter: Conversation?
+    /// Sélection de plusieurs conversations (nil = désactivée).
+    @State private var choix: Set<String>?
+    @State private var supprimerChoix = false
+    @State private var periode = 0          // recherche : 0 = tout, sinon nombre de jours
+    @State private var avecPieceJointe = false
 
     private var sourcesActives: [Source] { Source.allCases.filter { moteur.cfg.active($0) && (moteur.statistiques[$0]?.0 ?? 0) > 0 } }
 
@@ -57,6 +62,59 @@ struct ListeView: View {
         }
     }
 
+    private var resultatsFiltres: [Message] {
+        let limite = periode > 0 ? maintenantMs() - Int64(periode) * 86_400_000 : 0
+        return resultats.filter { $0.date >= limite && (!avecPieceJointe || ["image", "video", "audio", "fichier"].contains($0.type)) }
+    }
+
+    private var choisies: [Conversation] { moteur.conversations.filter { choix?.contains($0.cle) == true } }
+
+    /// Actions groupées sur les conversations choisies (toutes locales, rien n'est envoyé aux contacts
+    /// sauf le « lu » déjà prévu pour WhatsApp, Element et, sur option, les SMS).
+    private func barreChoix(_ ch: Set<String>) -> some View {
+        let l = choisies
+        let toutesLues = l.allSatisfy { !moteur.estNonLue($0) }
+        return VStack(spacing: 6) {
+            HStack {
+                Button("Annuler") { choix = nil }
+                Spacer()
+                Text("\(ch.count) sélectionnée\(ch.count > 1 ? "s" : "")").font(.subheadline.weight(.semibold))
+                Spacer()
+                Button("Tout") { choix = Set(liste.map(\.cle)) }
+            }
+            HStack(spacing: 0) {
+                boutonChoix(toutesLues ? "Non lu" : "Lu", toutesLues ? "envelope.badge" : "envelope.open") {
+                    for c in l { toutesLues ? moteur.marquerNonLue(c) : moteur.marquerLue(c) }
+                }
+                boutonChoix("Épingler", "pin") { for c in l where !moteur.estEpinglee(c) { moteur.basculerEpingle(c) } }
+                boutonChoix(dossier == .archivees ? "Désarchiver" : "Archiver", "archivebox") {
+                    for c in l where moteur.estArchivee(c) == (dossier == .archivees) { moteur.basculerArchive(c) }
+                }
+                boutonChoix("Traitées", "checkmark.circle") { for c in l { moteur.mettreATraiter(c, false) } }
+                boutonChoix("Supprimer", "trash", role: .destructive) { supprimerChoix = true; return }
+            }
+            .disabled(ch.isEmpty)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .background(.bar)
+    }
+
+    private func boutonChoix(_ t: String, _ i: String, role: ButtonRole? = nil, _ a: @escaping () -> Void) -> some View {
+        Button(role: role) {
+            a()
+            if role == nil { choix = nil }
+        } label: {
+            VStack(spacing: 2) { Image(systemName: i).font(.title3); Text(t).font(.caption2).lineLimit(1).minimumScaleFactor(0.8) }.frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .accessibilityIdentifier("choix-" + t.lowercased())
+    }
+
+    private func ouvrirDossierDemande() {
+        guard let d = moteur.dossierDemande, let dos = Dossier(rawValue: d) else { return }
+        moteur.dossierDemande = nil
+        source = nil; recherche = ""; dossier = dos
+    }
+
     var body: some View {
         List {
             Section {
@@ -90,9 +148,21 @@ struct ListeView: View {
                     .listRowBackground(Color.clear).listRowSeparator(.hidden)
             }
             ForEach(l) { c in
-                LigneConversation(c: c)
+                HStack(spacing: 8) {
+                    if let ch = choix {
+                        Image(systemName: ch.contains(c.cle) ? "checkmark.circle.fill" : "circle").font(.title3)
+                            .foregroundStyle(ch.contains(c.cle) ? Palette.accent : Palette.texte2)
+                    }
+                    LigneConversation(c: c)
+                }
                     .contentShape(Rectangle())
-                    .onTapGesture { chemin.append(Route.conversation(c.cle)) }
+                    .onTapGesture {
+                        if var ch = choix {
+                            if ch.contains(c.cle) { ch.remove(c.cle) } else { ch.insert(c.cle) }
+                            choix = ch
+                        } else { chemin.append(Route.conversation(c.cle)) }
+                    }
+                    .accessibilityAddTraits(choix?.contains(c.cle) == true ? .isSelected : [])
                     .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
                     .listRowBackground(Color.clear).listRowSeparator(.hidden)
                     .swipeActions(edge: .leading, allowsFullSwipe: true) {
@@ -111,13 +181,33 @@ struct ListeView: View {
                             Label(moteur.aTraiter(c) ? "Traitée" : "À traiter", systemImage: moteur.aTraiter(c) ? "checkmark.circle" : "flag")
                         }.tint(Palette.attenteTexte)
                     }
-                    .contextMenu { MenuConversation(c: c, aSupprimer: $aSupprimer, aQuitter: $aQuitter) }
+                    .contextMenu {
+                        if choix == nil {
+                            MenuConversation(c: c, aSupprimer: $aSupprimer, aQuitter: $aQuitter)
+                            Button { choix = [c.cle] } label: { Label("Sélectionner plusieurs…", systemImage: "checkmark.circle") }
+                        }
+                    }
             }
             if !recherche.isEmpty && !resultats.isEmpty {
-                Section("Dans les messages") {
-                    ForEach(resultats) { m in
+                Section {
+                    ForEach(resultatsFiltres) { m in
                         Button { chemin.append(Route.conversationSur(m.conv, m.cle)) } label: { LigneResultat(m: m) }
                             .listRowBackground(Palette.carte)
+                    }
+                } header: {
+                    HStack {
+                        Text("Dans les messages")
+                        Spacer()
+                        Menu {
+                            Picker("Période", selection: $periode) {
+                                Text("Toutes les dates").tag(0); Text("7 derniers jours").tag(7); Text("30 derniers jours").tag(30); Text("Cette année").tag(365)
+                            }
+                            Toggle("Avec pièce jointe", isOn: $avecPieceJointe)
+                        } label: {
+                            Label("Filtres", systemImage: periode > 0 || avecPieceJointe ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                                .font(.caption).frame(minHeight: 44)
+                        }
+                        .accessibilityIdentifier("filtres-recherche")
                     }
                 }
             }
@@ -126,6 +216,8 @@ struct ListeView: View {
         .scrollContentBackground(.hidden)
         .background(Palette.fond)
         .refreshable { await moteur.actualiser(relancerSiOccupe: true) }
+        .onChange(of: moteur.dossierDemande) { _, _ in ouvrirDossierDemande() }
+        .onAppear { ouvrirDossierDemande() }
         .navigationTitle("Messagerie")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -146,14 +238,31 @@ struct ListeView: View {
                 }
             }
         }
+        .safeAreaInset(edge: .bottom) {
+            if let ch = choix { barreChoix(ch) }
+        }
+        .confirmationDialog("Supprimer de Messagerie ?", isPresented: $supprimerChoix, titleVisibility: .visible) {
+            Button("Supprimer \(choix?.count ?? 0) conversation\((choix?.count ?? 0) > 1 ? "s" : "")", role: .destructive) {
+                for c in choisies { moteur.supprimerConversation(c) }
+                choix = nil
+            }
+        } message: { Text("Seulement dans Messagerie : les messages restent chez vos contacts et sur les messageries.") }
         .overlay(alignment: .bottomTrailing) {
+            if choix == nil {
             Button { nouveau = true } label: {
                 Label("Nouveau", systemImage: "square.and.pencil").font(.body.weight(.semibold)).padding(.horizontal, 18).padding(.vertical, 14)
                     .foregroundStyle(.white).background(Capsule().fill(Palette.accent)).shadow(radius: 4, y: 2)
             }
             .padding(20).accessibilityIdentifier("nouveau")
+            }
         }
         .sheet(isPresented: $nouveau) { NouveauView { cle in nouveau = false; chemin.append(Route.conversation(cle)) } }
+        .task {
+            while !Task.isCancelled {
+                await moteur.actualiserPresences()
+                try? await Task.sleep(nanoseconds: 120_000_000_000)
+            }
+        }
         .task(id: recherche) {
             guard recherche.count >= 2 else { resultats = []; return }
             try? await Task.sleep(nanoseconds: 300_000_000)

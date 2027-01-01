@@ -11,6 +11,7 @@ struct NouveauView: View {
     @State private var enCours = false
     @State private var message: String?
     @State private var aConfirmer: Relais.Personne?
+    @State private var groupe = false
 
     private var existantes: [Conversation] {
         guard q.count >= 1 else { return Array(moteur.conversations.filter { !$0.estStatuts }.prefix(12)) }
@@ -24,6 +25,10 @@ struct NouveauView: View {
                 Section {
                     TextField("Nom, numéro (+33…) ou @pseudo", text: $q).textInputAutocapitalization(.never).autocorrectionDisabled()
                         .accessibilityIdentifier("nouveau-recherche")
+                    if [Source.whatsapp, .signal, .telegram].contains(where: moteur.groupesGerables) {
+                        Button { groupe = true } label: { Label("Nouveau groupe", systemImage: "person.3") }
+                            .accessibilityIdentifier("nouveau-groupe")
+                    }
                 }
                 if !existantes.isEmpty {
                     Section("Conversations") {
@@ -61,6 +66,7 @@ struct NouveauView: View {
             }
             .navigationTitle("Nouveau message").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fermer") { fermer() } } }
+            .navigationDestination(isPresented: $groupe) { NouveauGroupeView(ouvrir: ouvrir) }
             .task(id: q) {
                 guard q.count >= 2 else { personnes = []; return }
                 try? await Task.sleep(nanoseconds: 350_000_000)
@@ -73,6 +79,76 @@ struct NouveauView: View {
                 }
             } message: { p in Text("\(p.nom) recevra une invitation Element à discuter.") }
         }
+    }
+}
+
+/// Nouveau groupe WhatsApp, Signal ou Telegram : nom + contacts, créé par la passerelle après confirmation.
+struct NouveauGroupeView: View {
+    @Environment(Moteur.self) private var moteur
+    let ouvrir: (String) -> Void
+    @State private var source: Source = .whatsapp
+    @State private var nom = ""
+    @State private var choisis: Set<String> = []
+    @State private var filtre = ""
+    @State private var confirmer = false
+    @State private var enCours = false
+    @State private var message: String?
+
+    private var sources: [Source] { [.whatsapp, .signal, .telegram].filter(moteur.groupesGerables) }
+    private var contacts: [Conversation] {
+        let f = filtre.sansAccents
+        return moteur.conversations.filter { $0.source == source && !$0.estGroupe && !$0.estStatuts && !moteur.estSpam($0) && (f.isEmpty || moteur.nom($0).sansAccents.contains(f)) }
+            .sorted { moteur.nom($0).localizedCaseInsensitiveCompare(moteur.nom($1)) == .orderedAscending }
+    }
+
+    var body: some View {
+        List {
+            Section {
+                Picker("Messagerie", selection: $source) { ForEach(sources) { Text($0.libelle).tag($0) } }
+                    .onChange(of: source) { _, _ in choisis = [] }
+                TextField("Nom du groupe", text: $nom).accessibilityIdentifier("nom-groupe")
+            }
+            Section(header: Text("Membres (\(choisis.count))"), footer: Text("Seules vos discussions à deux sur \(source.libelle) sont proposées.")) {
+                TextField("Filtrer", text: $filtre)
+                if contacts.isEmpty { Text("Aucune discussion à deux sur \(source.libelle)").foregroundStyle(Palette.texte2) }
+                ForEach(contacts) { c in
+                    Button {
+                        if choisis.contains(c.cle) { choisis.remove(c.cle) } else { choisis.insert(c.cle) }
+                    } label: {
+                        HStack {
+                            Avatar(c: c, taille: 32)
+                            Text(moteur.nom(c)).foregroundStyle(Palette.texte)
+                            Spacer()
+                            Image(systemName: choisis.contains(c.cle) ? "checkmark.circle.fill" : "circle").foregroundStyle(choisis.contains(c.cle) ? Palette.accent : Palette.texte2)
+                        }
+                    }
+                    .accessibilityAddTraits(choisis.contains(c.cle) ? .isSelected : [])
+                }
+            }
+        }
+        .navigationTitle("Nouveau groupe").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                if enCours { ProgressView() } else {
+                    Button("Créer") { confirmer = true }
+                        .disabled(nom.trimmingCharacters(in: .whitespaces).isEmpty || choisis.isEmpty)
+                        .accessibilityIdentifier("creer-groupe")
+                }
+            }
+        }
+        .onAppear { if !sources.contains(source), let s = sources.first { source = s } }
+        .confirmationDialog("Créer le groupe « \(nom) » ?", isPresented: $confirmer, titleVisibility: .visible) {
+            Button("Créer sur \(source.libelle)") {
+                enCours = true
+                let membres = moteur.conversations.filter { choisis.contains($0.cle) }
+                Task {
+                    let (cle, msg) = await moteur.creerGroupe(source, nom: nom, contacts: membres)
+                    enCours = false
+                    if let cle { ouvrir(cle) } else { message = msg }
+                }
+            }
+        } message: { Text("\(choisis.count) contact\(choisis.count > 1 ? "s" : "") seront ajoutés au groupe et le verront aussitôt sur \(source.libelle).") }
+        .alert("Nouveau groupe", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) { Button("OK") {} } message: { Text(message ?? "") }
     }
 }
 

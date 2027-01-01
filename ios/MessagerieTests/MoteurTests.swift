@@ -147,4 +147,55 @@ final class MoteurTests: XCTestCase {
         XCTAssertEqual(s?.s("question"), "Resto ?")
         XCTAssertEqual(s?.objets("reponses").count, 2)
     }
+
+    // MARK: 2e partie : liens Telegram, numéros, aperçus, envois programmés
+
+    func testLiensTelegram() {
+        XCTAssertEqual(LiensTelegram.nom(URL(string: "https://t.me/exemple_resa_bot")!), "exemple_resa_bot")
+        XCTAssertEqual(LiensTelegram.nom(URL(string: "https://www.telegram.me/s/canal_public")!), "canal_public")
+        XCTAssertEqual(LiensTelegram.nom(URL(string: "tg://resolve?domain=quelquun")!), "quelquun")
+        XCTAssertNil(LiensTelegram.nom(URL(string: "https://t.me/+AbCdEfGh123")!), "invitation : laissée à Telegram")
+        XCTAssertNil(LiensTelegram.nom(URL(string: "https://t.me/addstickers/pack")!))
+        XCTAssertNil(LiensTelegram.nom(URL(string: "https://t.me/abc")!), "nom trop court")
+        XCTAssertNil(LiensTelegram.nom(URL(string: "https://exemple.test/nom_valide")!))
+    }
+
+    func testReconnaissanceNumeros() {
+        XCTAssertTrue(Carnet.estNumero("+33 6 00 00 00 01"))
+        XCTAssertTrue(Carnet.estNumero("33600000001@s.whatsapp.net"))
+        XCTAssertTrue(Carnet.estNumero("06.00.00.00.01"))
+        XCTAssertFalse(Carnet.estNumero("Camille Martin"))
+        XCTAssertFalse(Carnet.estNumero("12 34"))
+    }
+
+    @MainActor func testPremierLienEtDurees() {
+        XCTAssertEqual(ApercusLiens.premierLien("Le menu est sur https://example.com et le robot")?.absoluteString, "https://example.com")
+        XCTAssertEqual(ApercusLiens.premierLien("voir exemple.fr/page")?.host(), "exemple.fr")
+        XCTAssertNil(ApercusLiens.premierLien("aucun lien ici"))
+        XCTAssertEqual(EnteteConversation.duree(604_800_000), "1 semaine")
+        XCTAssertEqual(EnteteConversation.duree(86_400_000), "1 jour")
+        XCTAssertEqual(EnteteConversation.duree(3_600_000 * 8), "8 h")
+        XCTAssertEqual(EnteteConversation.duree(300_000), "5 min")
+    }
+
+    func testMessagesProgrammes() {
+        let f = FileManager.default.temporaryDirectory.appendingPathComponent("prog-\(UUID().uuidString).sqlite")
+        let a = Archive(chemin: f)
+        a.programmer(.init(id: "p1", conv: "Telegram:!tg1", texte: "À demain", quand: 2_000, erreur: nil))
+        a.programmer(.init(id: "p2", conv: "Telegram:!tg1", texte: "Plus tard", quand: 1_000, erreur: nil))
+        a.programmer(.init(id: "p3", conv: "SMS:!sms1", texte: "Autre", quand: 500, erreur: nil))
+        XCTAssertEqual(a.programmes("Telegram:!tg1").map(\.id), ["p2", "p1"], "triés par heure")
+        XCTAssertEqual(a.programmes().count, 3)
+        XCTAssertNil(a.programmes().first?.erreur)
+        a.programmer(.init(id: "p2", conv: "Telegram:!tg1", texte: "Plus tard", quand: 1_000, erreur: "hors ligne"))
+        XCTAssertEqual(a.programmes("Telegram:!tg1").first?.erreur, "hors ligne")
+        a.oublierProgramme("p2")
+        XCTAssertEqual(a.programmes().map(\.id), ["p3", "p1"])
+    }
+
+    func testGroupeAppInstantane() throws {
+        let i = GroupeApp.Instantane(total: 4, parSource: [.init(nom: "WhatsApp", n: 3, couleur: 0x21B866)], maj: Date(timeIntervalSince1970: 0))
+        let d = try JSONEncoder().encode(i)
+        XCTAssertEqual(try JSONDecoder().decode(GroupeApp.Instantane.self, from: d), i)
+    }
 }

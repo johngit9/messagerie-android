@@ -1,4 +1,5 @@
 import Foundation
+import WidgetKit
 import SwiftUI
 import Observation
 import UserNotifications
@@ -55,6 +56,7 @@ final class Moteur {
     @ObservationIgnored private var boucle: Task<Void, Never>?
     @ObservationIgnored private var veilleMatrixTache: Task<Void, Never>?
     @ObservationIgnored private var veilleElementTache: Task<Void, Never>?
+    @ObservationIgnored private var programmesTache: Task<Void, Never>?
     @ObservationIgnored private var actualisationEnCours = false
     @ObservationIgnored private var relanceDemandee = false
     @ObservationIgnored private var fileIA: Task<Void, Never>?
@@ -131,7 +133,21 @@ final class Moteur {
         let n = c.nom.sansAccents.trimmingCharacters(in: .whitespaces)
         return n.contains("copilot") || (c.source == .telegram && (n.hasSuffix("bot") || n.hasSuffix("robot")))
     }
-    func nom(_ c: Conversation) -> String { cfg.nomsPerso[c.cle]?.nonVide ?? c.nom }
+    func nom(_ c: Conversation) -> String {
+        if let n = cfg.nomsPerso[c.cle]?.nonVide { return n }
+        if cfg.carnet && !c.estGroupe, Carnet.estNumero(c.nom) {
+            return Carnet.partage.nom(pourNumero: c.nom) ?? (c.source == .whatsapp ? Carnet.partage.nom(pourNumero: c.jid) : nil) ?? c.nom
+        }
+        return c.nom
+    }
+
+    /// Charge les noms du carnet d'adresses (demande l'accès une seule fois).
+    func chargerCarnet(demander: Bool) async {
+        guard cfg.carnet else { return }
+        if demander && !Carnet.partage.dejaDemande { _ = await Carnet.partage.demander() }
+        await Carnet.partage.charger()
+        version += 1
+    }
     func conversation(_ cle: String) -> Conversation? { conversations.first { $0.cle == cle } ?? archive.conversation(cle) }
 
     // MARK: Boucles de synchronisation
@@ -150,6 +166,14 @@ final class Moteur {
         }
         if veilleMatrixTache == nil && cfg.matrixConfigure { veilleMatrixTache = Task { [weak self] in await self?.veilleMatrix() } }
         if veilleElementTache == nil && cfg.relaisConfigure { veilleElementTache = Task { [weak self] in await self?.veilleElement() } }
+        if programmesTache == nil {
+            programmesTache = Task { [weak self] in
+                while !Task.isCancelled {
+                    await self?.envoyerProgrammesEchus()
+                    try? await Task.sleep(nanoseconds: 20_000_000_000)
+                }
+            }
+        }
     }
 
     /// Appli en arrière-plan : iOS suspend l'appli ; les boucles s'arrêtent (l'actualisation de fond prend le relais).
@@ -158,6 +182,7 @@ final class Moteur {
         boucle?.cancel(); boucle = nil
         veilleMatrixTache?.cancel(); veilleMatrixTache = nil
         veilleElementTache?.cancel(); veilleElementTache = nil
+        programmesTache?.cancel(); programmesTache = nil
         mettreAJourPastille()
     }
 
@@ -274,6 +299,7 @@ final class Moteur {
         await echangerEtatsPartages(envoyer: true)
         await synchroniserVacances()
         await echangerBrouillons()
+        await envoyerProgrammesEchus()
         nouveauxMessages(arrierePlan: arrierePlan)
         lancerResumes()
         if relanceDemandee { relanceDemandee = false; Task { await actualiser() } }
@@ -459,7 +485,7 @@ final class Moteur {
 
     // MARK: Lu, traité, vacances et brouillons partagés entre vos applis (données privées du compte Matrix)
 
-    private func salonDe(_ c: Conversation) -> String? { c.source == .whatsapp ? salonsWhatsApp[c.jid] : c.jid }
+    func salonDe(_ c: Conversation) -> String? { c.source == .whatsapp ? salonsWhatsApp[c.jid] : c.jid }
     private func clePartagee(_ c: Conversation) -> String? { c.source == .teams ? nil : salonDe(c) }
 
     private func partagerPlusTard() {
@@ -614,7 +640,7 @@ final class Moteur {
 
     // MARK: Envoi — uniquement sur le bouton « Envoyer »
 
-    private func salonPourEnvoi(_ c: Conversation) async -> String? {
+    func salonPourEnvoi(_ c: Conversation) async -> String? {
         switch c.source {
         case .whatsapp:
             if let s = salonsWhatsApp[c.jid] { return s }
@@ -625,7 +651,7 @@ final class Moteur {
         }
     }
 
-    private func memoriserSalonsWhatsApp(_ salonVersJid: [String: String]) {
+    func memoriserSalonsWhatsApp(_ salonVersJid: [String: String]) {
         salonsWhatsApp = Dictionary(salonVersJid.map { ($0.value, $0.key) }, uniquingKeysWith: { a, _ in a })
         archive.definirCurseur("whatsapp.salons", Json.texte(salonVersJid))
     }
@@ -906,6 +932,41 @@ final class Moteur {
         do { try await Matrix(cfg).renommer(s, nom); return nil } catch { return error.localizedDescription }
     }
 
+    /// Fantôme (compte de la passerelle) du contact d'une discussion à deux.
+    private func fantomeDe(_ m: Matrix, _ dm: Conversation) async -> String? {
+        guard let salon = await salonPourEnvoi(dm), let membres = try? await m.membres(salon) else { return nil }
+        let p = Pont.pour(dm.source)
+        let moi = Set([cfg.matrixUtilisateur, cfg.moiFantome, MemoirePonts.partagee.moiDetecte(p) ?? ""].filter { !$0.isEmpty })
+        return membres.keys.sorted().first { $0.hasPrefix(p.prefixe) && !moi.contains($0) && !$0.contains("bot:") }
+    }
+
+    /// Crée un groupe WhatsApp, Signal ou Telegram par la passerelle (après confirmation de l'utilisateur).
+    /// Renvoie (clé de la conversation si elle est déjà visible, message à afficher).
+    func creerGroupe(_ s: Source, nom: String, contacts: [Conversation]) async -> (String?, String) {
+        guard groupesGerables(s) else { return (nil, "impossible pour \(s.libelle)") }
+        let m = Matrix(cfg)
+        do {
+            try await m.connecter()
+            var fantomes: [String] = []
+            for c in contacts { if let f = await fantomeDe(m, c) { fantomes.append(f) } }
+            guard !fantomes.isEmpty else { return (nil, "aucun contact trouvé sur la passerelle") }
+            guard let rg = await salonRobot(m, s) else { return (nil, "robot de la passerelle \(s.libelle) introuvable") }
+            let salon = try await m.creerSalon(nom: nom.trimmingCharacters(in: .whitespaces), invites: fantomes + [rg.0])
+            try? await Task.sleep(nanoseconds: 4_000_000_000)   // le temps que le robot et les contacts rejoignent le salon
+            let prefixe = s == .whatsapp ? "!wa" : s == .signal ? "!signal" : "!tg"
+            _ = try await m.envoyerEvenement(salon: salon, type: "m.room.message", contenu: ["msgtype": "m.text", "body": "\(prefixe) create"])
+            try? await m.rejoindre(salon)
+            for _ in 0..<6 {
+                await actualiser(relancerSiOccupe: true)
+                let jid = s == .whatsapp ? salonsWhatsApp.first(where: { $0.value == salon })?.key : salon
+                if let c = conversations.first(where: { $0.source == s && $0.jid == jid }) { return (c.cle, "Groupe créé") }
+                if s == .whatsapp, let corr = try? await Relais(cfg).salonsWhatsApp(), !corr.isEmpty { memoriserSalonsWhatsApp(corr) }
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+            }
+            return (nil, "Groupe créé : il apparaîtra dans la liste après le premier message")
+        } catch { return (nil, error.localizedDescription) }
+    }
+
     struct Membre: Identifiable, Hashable { let id: String; let nom: String }
     func membresGroupe(_ c: Conversation) async -> [Membre]? {
         guard c.source != .teams else { return nil }
@@ -914,6 +975,129 @@ final class Moteur {
         let moi = Set([cfg.matrixUtilisateur, cfg.moiFantome, MemoirePonts.partagee.moiDetecte(Pont.pour(c.source)) ?? ""])
         return m.filter { !moi.contains($0.key) && !$0.key.contains("bot:") }
             .map { Membre(id: $0.key, nom: $0.value.replacingOccurrences(of: " (WA)", with: "")) }.sorted { $0.nom < $1.nom }
+    }
+
+    // MARK: Fiche contact unifiée (même personne sur plusieurs messageries ; tout reste sur l'iPhone)
+
+    /// Repères d'une personne : nom simplifié (mots triés) et 9 derniers chiffres du numéro ; ou le lien choisi à la main.
+    private func reperes(_ c: Conversation, _ liens: [String: String]) -> Set<String> {
+        if let l = liens[c.cle] { return [l] }
+        var r = Set<String>()
+        let n = c.nom.trimmingCharacters(in: .whitespaces)
+        if Carnet.estNumero(n) { r.insert("tel:" + String(n.filter(\.isNumber).suffix(9))) }
+        else {
+            let mots = n.sansAccents.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { $0.count >= 2 }.sorted()
+            let cle = mots.joined(separator: " ")
+            if cle.count >= 4 && (mots.count >= 2 || cle.count >= 5) { r.insert("nom:" + cle) }
+        }
+        let chiffres = c.jid.avantPremier("@")
+        if c.source == .whatsapp && chiffres.count >= 8 && chiffres.allSatisfy(\.isNumber) { r.insert("tel:" + String(chiffres.suffix(9))) }
+        return r
+    }
+
+    /// Autres discussions à deux avec la même personne, sur d'autres messageries ou comptes (les plus récentes d'abord).
+    func autresComptes(_ c: Conversation) -> [Conversation] {
+        guard !c.estGroupe, !c.estStatuts else { return [] }
+        let liens = cfg.liensContacts
+        let miens = reperes(c, liens)
+        guard !miens.isEmpty else { return [] }
+        return conversations.filter { $0.cle != c.cle && !$0.estGroupe && !$0.estStatuts && !reperes($0, liens).isDisjoint(with: miens) }
+            .sorted { $0.derniere > $1.derniere }
+    }
+
+    /// Sépare une conversation de la fiche (ce n'est pas la même personne).
+    func separerContact(_ c: Conversation) {
+        var l = cfg.liensContacts
+        l[c.cle] = "seul:" + c.cle
+        cfg.liensContacts = l
+        version += 1
+    }
+
+    /// Relie deux conversations à la même personne (choix manuel).
+    func lierContacts(_ a: Conversation, _ b: Conversation) {
+        var l = cfg.liensContacts
+        let personne = l[b.cle].flatMap { $0.hasPrefix("seul:") ? nil : $0 } ?? l[a.cle].flatMap { $0.hasPrefix("seul:") ? nil : $0 } ?? ("lien:" + b.cle)
+        for x in [a, b] + autresComptes(a) + autresComptes(b) { l[x.cle] = personne }
+        cfg.liensContacts = l
+        version += 1
+    }
+
+    // MARK: Présence des contacts (lecture seule : Element, par le relais)
+
+    var presences: [String: String] = [:]
+    @ObservationIgnored private var dernieresPresences: Date = .distantPast
+
+    func actualiserPresences() async {
+        guard cfg.relaisConfigure, Date().timeIntervalSince(dernieresPresences) > 110 else { return }
+        dernieresPresences = Date()
+        guard let p = try? await Relais(cfg).presences() else { return }
+        var r: [String: String] = [:]
+        for c in conversations where c.source == .element && !c.estGroupe {
+            if let v = p[c.jid], v == "online" || v == "unavailable" { r[c.cle] = v }
+        }
+        if r != presences { presences = r }
+    }
+
+    // MARK: Informations du salon (lecture seule) : messages épinglés, messages éphémères
+
+    struct InfosSalon: Equatable { let epingles: [String]; let ephemereMs: Int64?; let apresLecture: Bool }
+
+    func infosSalon(_ c: Conversation) async -> InfosSalon? {
+        guard cfg.matrixConfigure, c.source != .element, c.source != .teams, let salon = await salonPourEnvoi(c) else { return nil }
+        let m = Matrix(cfg)
+        let ep = (await m.etatSalon(salon, "m.room.pinned_events"))?.textes("pinned").map { c.source.rawValue + ":" + $0 } ?? []
+        let minuterie = await m.etatSalon(salon, "com.beeper.disappearing_timer")
+        let duree = minuterie?.l("timer") ?? 0
+        return InfosSalon(epingles: ep, ephemereMs: duree > 0 ? duree : nil, apresLecture: minuterie?.s("type") == "after_read")
+    }
+
+    // MARK: Messages programmés (écrits par vous, envoyés par l'appli à l'heure choisie)
+
+    var versionProgrammes = 0
+    private var envoiProgrammesEnCours = false
+
+    func programmer(_ c: Conversation, _ texte: String, quand: Date) {
+        let p = Archive.Programme(id: UUID().uuidString, conv: c.cle, texte: texte.trimmingCharacters(in: .whitespacesAndNewlines),
+                                  quand: Int64(quand.timeIntervalSince1970 * 1000), erreur: nil)
+        archive.programmer(p)
+        versionProgrammes += 1
+        // iOS ne réveille pas l'appli à l'heure exacte : un rappel 2 min après l'heure prévue permet de l'ouvrir
+        // pour qu'elle envoie le message (le rappel est retiré dès que l'envoi est fait).
+        Notifications.rappelProgramme(id: p.id, conv: c.cle, nom: nom(c), texte: p.texte, quand: quand.addingTimeInterval(120))
+        Delegue.planifierActualisation(au: quand)
+    }
+
+    func annulerProgramme(_ id: String) {
+        archive.oublierProgramme(id)
+        Notifications.retirerRappel(id)
+        versionProgrammes += 1
+    }
+
+    /// Envoie les messages programmés dont l'heure est passée (appli ouverte ou actualisation de fond).
+    func envoyerProgrammesEchus() async {
+        guard !envoiProgrammesEnCours else { return }
+        envoiProgrammesEnCours = true
+        defer { envoiProgrammesEnCours = false }
+        let maintenant = maintenantMs()
+        for p in archive.programmes() where p.quand <= maintenant && p.erreur == nil {
+            guard let c = conversation(p.conv) else { archive.oublierProgramme(p.id); Notifications.retirerRappel(p.id); continue }
+            let err = await envoyer(p.texte, c)
+            Notifications.retirerRappel(p.id)
+            if let err {
+                archive.programmer(Archive.Programme(id: p.id, conv: p.conv, texte: p.texte, quand: p.quand, erreur: err))
+                Notifications.envoyer(id: "prog-echec" + p.id, titre: "Message programmé non envoyé", texte: "\(nom(c)) : \(err)", cle: c.cle, silencieux: false)
+            } else {
+                archive.oublierProgramme(p.id)
+            }
+            versionProgrammes += 1
+        }
+    }
+
+    /// Réessaie un message programmé qui a échoué (sur appui de l'utilisateur).
+    func reessayerProgramme(_ p: Archive.Programme) {
+        archive.programmer(Archive.Programme(id: p.id, conv: p.conv, texte: p.texte, quand: maintenantMs(), erreur: nil))
+        versionProgrammes += 1
+        Task { await envoyerProgrammesEchus() }
     }
 
     // MARK: Nouvelle discussion
@@ -939,7 +1123,7 @@ final class Moteur {
     }
 
     /// Salon de gestion du robot d'une passerelle (trouvé par m.direct) : (robot, salon).
-    private func salonRobot(_ m: Matrix, _ s: Source) async -> (String, String)? {
+    func salonRobot(_ m: Matrix, _ s: Source) async -> (String, String)? {
         let nom = Pont.pour(s).prefixe.trimmingCharacters(in: CharacterSet(charactersIn: "@_"))
         guard let direct = try? await m.get("/_matrix/client/v3/user/\(Http.enc(cfg.matrixUtilisateur))/account_data/m.direct") else { return nil }
         guard let robot = direct.keys.first(where: { k in
@@ -1110,6 +1294,12 @@ final class Moteur {
         let groupes = Dictionary(grouping: nouveaux, by: { $0.0.cle })
         for (_, l) in groupes {
             let c = l[0].0
+            // Appel reçu (avis de la passerelle, moins de 2 min) : notification qui ouvre l'appli officielle pour répondre
+            if let appel = l.map(\.1).last(where: { $0.type == "appel" }), maintenant - appel.date < 120_000,
+               !etat(c).sourdine, !(vacances && estPro(c)), !estSpam(c), let u = c.source.appliOfficielle {
+                Notifications.appel(id: "appel" + appel.cle, titre: "Appel \(c.source.rawValue) : \(nom(c))", texte: "Touchez pour répondre dans \(c.source.rawValue).", appli: u, cle: c.cle)
+                continue
+            }
             if (premierPlan && !arrierePlan) || c.cle == convOuverte { continue }
             if cfg.notif(c.source) != "tous" || etat(c).sourdine || c.estStatuts { continue }
             if vacances && estPro(c) { continue }
@@ -1135,6 +1325,57 @@ final class Moteur {
 
     func mettreAJourPastille() {
         Notifications.pastille(nombreMessagesNonLus(nil))
+        publierPourWidget()
+    }
+
+    // MARK: Widget et menu Partager (groupe d'applis)
+
+    @ObservationIgnored private var dernierInstantane: GroupeApp.Instantane?
+    @ObservationIgnored private var dernieresRecentes: [GroupeApp.Recente] = []
+
+    /// Compteurs pour le widget et conversations récentes pour le menu Partager (aucun message, aucun jeton).
+    func publierPourWidget() {
+        let parSource = Source.allCases.map { ($0, nombreMessagesNonLus($0)) }.filter { $0.1 > 0 }.sorted { $0.1 > $1.1 }
+            .map { GroupeApp.Instantane.Source(nom: $0.0.rawValue, n: $0.1, couleur: $0.0.couleurHex) }
+        var i = GroupeApp.Instantane(total: nombreMessagesNonLus(nil), parSource: parSource, maj: Date())
+        if let d = dernierInstantane, d.total == i.total, d.parSource == i.parSource { i.maj = d.maj } else {
+            GroupeApp.ecrireInstantane(i)
+            dernierInstantane = i
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+        let recentes = conversations.filter { $0.source != .teams && !$0.estStatuts && !estSpam($0) && !estArchivee($0) }.prefix(8)
+            .map { GroupeApp.Recente(cle: $0.cle, nom: nom($0), source: libelleSource($0), couleur: $0.source.couleurHex) }
+        if Array(recentes) != dernieresRecentes { GroupeApp.ecrireRecentes(Array(recentes)); dernieresRecentes = Array(recentes) }
+    }
+
+    /// Fichiers reçus par le menu Partager, par conversation (pris un par un par la saisie).
+    var fichiersPartages: [String: [URL]] = [:]
+    /// Dossier de la liste demandé de l'extérieur (widget → « Non lues »).
+    var dossierDemande: String?
+    /// Partage sans conversation choisie : l'utilisateur la choisit dans l'appli.
+    var partageSansConversation: GroupeApp.PartageEnAttente?
+
+    /// Reprend le partage déposé par l'extension ; renvoie la conversation à ouvrir.
+    func reprendrePartage() -> String? {
+        guard let p = GroupeApp.reprendrePartage(), Date().timeIntervalSince(p.date) < 3600 else { return nil }
+        guard let cle = p.conv else { partageSansConversation = p; return nil }
+        appliquerPartage(p, a: cle)
+        return cle
+    }
+
+    func appliquerPartage(_ p: GroupeApp.PartageEnAttente, a cle: String) {
+        if !p.texte.isEmpty {
+            let b = brouillon(cle)
+            garderBrouillon(cle, b.isEmpty ? p.texte : b + "\n" + p.texte)
+        }
+        if let d = GroupeApp.dossierPartages { fichiersPartages[cle, default: []] += p.fichiers.map { d.appendingPathComponent($0) } }
+    }
+
+    func prendreFichierPartage(_ cle: String) -> URL? {
+        guard var l = fichiersPartages[cle], !l.isEmpty else { return nil }
+        let u = l.removeFirst()
+        fichiersPartages[cle] = l.isEmpty ? nil : l
+        return u
     }
 
     // MARK: Réinitialisation

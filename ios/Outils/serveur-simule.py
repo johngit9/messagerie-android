@@ -106,9 +106,11 @@ SALONS = {
                                                    "answers": [{"id": "a", "org.matrix.msc1767.text": "Pizza"},
                                                                {"id": "b", "org.matrix.msc1767.text": "Sushis"}]},
                 "org.matrix.msc1767.text": "Resto ce soir ?"}, "org.matrix.msc3381.poll.start"),
+            ev("$tg1-4", LEO, maintenant - 385 * MIN, txt("Le menu est sur https://example.com et le robot de réservation t.me/exemple_resa_bot")),
             ev("$tg1-3", MOI, maintenant - 380 * MIN, txt("Je regarde et je te dis")),
         ],
         "accuses": {"$tg1-3": {LEO: maintenant - 379 * MIN}},
+        "etat": {"m.room.pinned_events": {"pinned": ["$tg1-1"]}},
     },
     "!sig1:" + H: {
         "nom": None,
@@ -117,6 +119,16 @@ SALONS = {
             ev("$sig1-1", INES, maintenant - 50 * MIN, {"msgtype": "m.file", "body": "compte-rendu.pdf", "url": "mxc://" + H + "/pdf",
                                                        "info": {"mimetype": "application/pdf", "size": 800}}),
             ev("$sig1-2", INES, maintenant - 49 * MIN, txt("Tu as reçu mon document ? Peux-tu le relire avant demain ?")),
+        ],
+        "accuses": {},
+        "etat": {"com.beeper.disappearing_timer": {"type": "after_send", "timer": 604800000}},
+    },
+    "!sig2:" + H: {
+        "nom": None,
+        "membres": {MOI: "Moi", "@signal_cam2:" + H: "Martin Camille"},
+        "evenements": [
+            ev("$sig2-1", "@signal_cam2:" + H, maintenant - 3000 * MIN, txt("Voici mon numéro Signal")),
+            ev("$sig2-2", MOI, maintenant - 2990 * MIN, txt("Bien reçu, merci")),
         ],
         "accuses": {},
     },
@@ -268,6 +280,9 @@ class Gestion(BaseHTTPRequestHandler):
                     return self.json(200, {"name": s["nom"]})
                 return self.json(404, {"errcode": "M_NOT_FOUND"})
             if reste[:1] == ["state"]:
+                t = unquote(reste[1]) if len(reste) > 1 else ""
+                if s and t in s.get("etat", {}):
+                    return self.json(200, s["etat"][t])
                 return self.json(404, {"errcode": "M_NOT_FOUND"})
             if reste[:1] == ["messages"]:
                 if not s or q.get("from"):

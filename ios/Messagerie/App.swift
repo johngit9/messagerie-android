@@ -41,6 +41,8 @@ struct MessagerieApp: App {
             switch p {
             case .active:
                 Moteur.shared.demarrer()
+                // Partage déposé par l'extension (si elle n'a pas pu ouvrir l'appli elle-même)
+                if let cle = Moteur.shared.reprendrePartage() { Moteur.shared.aOuvrir = cle }
             case .background:
                 Moteur.shared.auRepos()
                 Delegue.planifierActualisation()
@@ -85,10 +87,20 @@ struct RacineView: View {
             if let cle = moteur.aOuvrir { moteur.aOuvrir = nil; chemin.append(Route.conversation(cle)) }
             // Pas de demande d'autorisation pendant les tests automatiques (l'alerte bloquerait l'écran).
             let enTest = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-            Task { if moteur.cfg.notifications && !enTest { _ = await Notifications.demanderAutorisation() } }
+            Task {
+                if moteur.cfg.notifications && !enTest { _ = await Notifications.demanderAutorisation() }
+                await moteur.chargerCarnet(demander: !enTest)
+            }
         }
         .onOpenURL { u in
             if u.scheme == "messagerie" && u.host == "appairage" { appairage = u.absoluteString }
+            else if u.scheme == "messagerie" && u.host == "nonlues" {
+                chemin = NavigationPath()
+                moteur.dossierDemande = Dossier.nonLues.rawValue
+            }
+            else if u.scheme == "messagerie" && u.host == "partage" {
+                if let cle = moteur.reprendrePartage() { chemin = NavigationPath(); chemin.append(Route.conversation(cle)) }
+            }
             else if u.scheme == "messagerie" && u.host == "conversation", let cle = URLComponents(url: u, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "cle" })?.value {
                 chemin.append(Route.conversation(cle))
             }
@@ -107,6 +119,14 @@ struct RacineView: View {
                 }
             }
         } message: { _ in Text("Les adresses et jetons de l'autre appareil seront enregistrés sur cet iPhone.") }
+        .sheet(isPresented: Binding(get: { moteur.partageSansConversation != nil }, set: { if !$0 { moteur.partageSansConversation = nil } })) {
+            ChoixConversation(titre: "Préparer un message pour…", confirmer: false) { dest in
+                if let p = moteur.partageSansConversation { moteur.appliquerPartage(p, a: dest.cle) }
+                moteur.partageSansConversation = nil
+                chemin = NavigationPath()
+                chemin.append(Route.conversation(dest.cle))
+            }
+        }
         .alert("Configuration", isPresented: Binding(get: { resultat != nil }, set: { if !$0 { resultat = nil } })) { Button("OK") {} } message: { Text(resultat ?? "") }
     }
 
@@ -129,8 +149,8 @@ final class Delegue: NSObject, UIApplicationDelegate, UNUserNotificationCenterDe
         Notifications.enregistrerCategories()
         BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.tache, using: nil) { t in
             guard let t = t as? BGAppRefreshTask else { t.setTaskCompleted(success: false); return }
-            Self.planifierActualisation()
             let travail = Task { @MainActor in
+                Self.planifierActualisation()
                 await Moteur.shared.actualiser(arrierePlan: true)
                 Moteur.shared.mettreAJourPastille()
                 t.setTaskCompleted(success: true)
@@ -140,10 +160,14 @@ final class Delegue: NSObject, UIApplicationDelegate, UNUserNotificationCenterDe
         return true
     }
 
-    static func planifierActualisation() {
-        guard Config.partagee.synchroArrierePlan, Config.partagee.configure else { return }
+    @MainActor static func planifierActualisation(au quand: Date? = nil) {
+        guard Config.partagee.configure else { return }
+        // Un message programmé avance le prochain réveil (iOS reste seul juge de l'heure réelle).
+        let prochain = Moteur.shared.archive.programmes().filter { $0.erreur == nil }.map { Date(timeIntervalSince1970: Double($0.quand) / 1000) }.min()
+        guard Config.partagee.synchroArrierePlan || prochain != nil || quand != nil else { return }
         let r = BGAppRefreshTaskRequest(identifier: tache)
-        r.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
+        let regulier = Date(timeIntervalSinceNow: 15 * 60)
+        r.earliestBeginDate = [quand, prochain, Config.partagee.synchroArrierePlan ? regulier : nil].compactMap { $0 }.min().map { max($0, Date(timeIntervalSinceNow: 60)) } ?? regulier
         try? BGTaskScheduler.shared.submit(r)
     }
 
@@ -158,7 +182,12 @@ final class Delegue: NSObject, UIApplicationDelegate, UNUserNotificationCenterDe
         guard let cle = reponse.notification.request.content.userInfo["cle"] as? String else { return }
         let texte = (reponse as? UNTextInputNotificationResponse)?.userText
         let action = reponse.actionIdentifier
+        let appli = (reponse.notification.request.content.userInfo["appli"] as? String).flatMap(URL.init(string:))
         await MainActor.run {
+            if let appli, action == UNNotificationDefaultActionIdentifier {
+                UIApplication.shared.open(appli) { ok in if !ok { Moteur.shared.aOuvrir = cle } }
+                return
+            }
             let m = Moteur.shared
             guard let c = m.conversation(cle) else { return }
             switch action {

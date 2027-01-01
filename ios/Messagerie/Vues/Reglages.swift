@@ -222,6 +222,9 @@ struct ReglagesMessageries: View {
                     }
                 }
             }
+            Section(footer: Text("Un lien t.me vers une personne, un robot ou un canal public s'ouvre dans Messagerie, par la passerelle de votre serveur.")) {
+                Toggle("Ouvrir les liens Telegram ici", isOn: Binding(get: { _ = maj; return moteur.cfg.liensTelegramIci }, set: { moteur.cfg.liensTelegramIci = $0; maj += 1 }))
+            }
         }
         .navigationTitle("Messageries")
     }
@@ -407,6 +410,12 @@ struct ReglagesConfidentialite: View {
             Section(header: Text("Anti-spam"), footer: Text("Analyse locale des messages d'inconnus : liens suspects, demandes d'argent, colis… Les spams vont dans le dossier Spam, sans notification.")) {
                 Toggle("Anti-spam", isOn: lien({ c.antiSpam }, { c.antiSpam = $0; moteur.recharger() }))
                 Toggle("Vérification par l'IA (Ollama)", isOn: lien({ c.spamIA }, { c.spamIA = $0 })).disabled(!c.ollamaConfigure)
+            }
+            Section(header: Text("Carnet d'adresses"), footer: Text(Carnet.partage.dejaDemande && !Carnet.partage.autorise ? "Accès refusé : autorisez-le dans Réglages > Messagerie > Contacts." : "Les noms de vos contacts remplacent les numéros affichés. Lecture seule, rien ne quitte l'iPhone.")) {
+                Toggle("Noms du carnet d'adresses", isOn: lien({ c.carnet }, { v in
+                    c.carnet = v
+                    Task { if v { await moteur.chargerCarnet(demander: true) } else { moteur.version += 1 } }
+                }))
             }
             Section(header: Text("Messages vocaux"), footer: Text("Transcription faite sur l'iPhone par la reconnaissance vocale d'Apple.")) {
                 Toggle("Transcrire les vocaux dès réception", isOn: lien({ c.transcriptionAuto }, { v in

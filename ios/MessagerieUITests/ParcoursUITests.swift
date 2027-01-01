@@ -78,9 +78,10 @@ final class ParcoursUITests: XCTestCase {
         element("dossier-Toutes").tap()
         sleep(1)
 
-        // 3. Conversation WhatsApp : vocal, réaction, coches
+        // 3. Conversation WhatsApp : vocal, réaction, coches, « Aussi sur » Signal
         trouver("conv-Camille Martin").tap()
         XCTAssertTrue(app.staticTexts["Oui avec plaisir 😊"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Ouvrir sur Signal"].waitForExistence(timeout: 5), "même personne sur Signal")
         sleep(2)
         capture("05-conversation-whatsapp")
         let vocal = element("lire-vocal").firstMatch
@@ -118,15 +119,51 @@ final class ParcoursUITests: XCTestCase {
         capture("09-element")
         retour()
 
-        // 6. Telegram : sondage et texte en gras
+        // 6. Telegram : sondage, texte en gras, lien avec aperçu, message épinglé
         trouver("conv-Léo").tap()
         XCTAssertTrue(app.staticTexts["Resto ce soir ?"].waitForExistence(timeout: 10), "sondage affiché")
+        XCTAssertTrue(app.buttons.containing(NSPredicate(format: "label CONTAINS 'Message épinglé'")).firstMatch.waitForExistence(timeout: 10), "bandeau du message épinglé")
+        _ = app.buttons.containing(NSPredicate(format: "label CONTAINS 'Aperçu du lien'")).firstMatch.waitForExistence(timeout: 15)
         capture("10-telegram-sondage")
+
+        // Sélection multiple : appui long, « Sélectionner plusieurs… », puis Copier (rien n'est envoyé)
+        let monMessage = app.staticTexts["Je regarde et je te dis"].firstMatch
+        XCTAssertTrue(monMessage.waitForExistence(timeout: 5))
+        monMessage.press(forDuration: 1.3)
+        let selectionner = app.buttons["Sélectionner plusieurs…"].firstMatch
+        XCTAssertTrue(selectionner.waitForExistence(timeout: 5), "menu du message : Sélectionner plusieurs")
+        selectionner.tap()
+        XCTAssertTrue(element("selection-copier").waitForExistence(timeout: 5), "barre de sélection")
+        let autres = app.descendants(matching: .any).matching(identifier: "choisir-message")
+        if autres.count > 1 { autres.element(boundBy: autres.count - 2).tap() }
+        capture("10b-selection-multiple")
+        element("selection-copier").tap()
+        XCTAssertTrue(element("champ-message").firstMatch.waitForExistence(timeout: 5), "la saisie revient après Copier")
+
+        // Envoi programmé : programmé dans 1 h puis annulé (rien n'est envoyé)
+        let champT = element("champ-message").firstMatch
+        champT.tap()
+        champT.typeText("Message programmé de test")
+        element("plus-saisie").firstMatch.tap()
+        let prog = app.buttons["Programmer l'envoi…"].firstMatch
+        XCTAssertTrue(prog.waitForExistence(timeout: 5), "menu : Programmer l'envoi")
+        prog.tap()
+        XCTAssertTrue(element("valider-programme").waitForExistence(timeout: 5))
+        capture("10c-programmer")
+        element("valider-programme").tap()
+        XCTAssertTrue(element("annuler-programme").waitForExistence(timeout: 5), "message programmé affiché au-dessus de la saisie")
+        capture("10d-programme")
+        element("annuler-programme").tap()
+        XCTAssertFalse(element("annuler-programme").waitForExistence(timeout: 2), "programmation annulée")
+        let champT2 = element("champ-message").firstMatch
+        champT2.tap()
+        champT2.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 30))
         retour()
 
-        // 7. Signal : document
+        // 7. Signal : document, messages éphémères
         trouver("conv-Inès").tap()
         XCTAssertTrue(app.staticTexts["compte-rendu.pdf"].waitForExistence(timeout: 10), "document affiché")
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'éphémères'")).firstMatch.waitForExistence(timeout: 10), "bandeau messages éphémères")
         capture("11-signal-document")
         retour()
 
@@ -152,7 +189,22 @@ final class ParcoursUITests: XCTestCase {
         element("nouveau").tap()
         XCTAssertTrue(element("nouveau-recherche").waitForExistence(timeout: 5))
         capture("14-nouveau-message")
+        element("nouveau-groupe").tap()
+        XCTAssertTrue(element("nom-groupe").waitForExistence(timeout: 5), "écran Nouveau groupe")
+        capture("14b-nouveau-groupe")
+        retour()
         app.buttons["Fermer"].tap()
+
+        // Sélection de plusieurs conversations (annulée sans action)
+        let recruteur = trouver("conv-Recruteur Exemple")
+        recruteur.press(forDuration: 1.3)
+        let plusieurs = app.buttons["Sélectionner plusieurs…"].firstMatch
+        XCTAssertTrue(plusieurs.waitForExistence(timeout: 5), "menu : Sélectionner plusieurs")
+        plusieurs.tap()
+        XCTAssertTrue(element("choix-épingler").waitForExistence(timeout: 5), "barre d'actions groupées")
+        capture("14c-selection-conversations")
+        app.buttons["Annuler"].firstMatch.tap()
+        for _ in 0..<4 { app.swipeDown() }
 
         // 11. Réglages
         element("reglages").firstMatch.tap()

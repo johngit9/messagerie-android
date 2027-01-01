@@ -2,6 +2,7 @@ import SwiftUI
 import PhotosUI
 import UniformTypeIdentifiers
 import QuickLook
+import Contacts
 
 /// Écran d'une conversation : messages, réactions, médias, vocaux, saisie.
 struct ConversationView: View {
@@ -35,6 +36,13 @@ struct ConversationView: View {
     @State private var mentions: [String: String] = [:]
     @State private var membres: [Moteur.Membre] = []
     @State private var ecrivent: [String] = []
+    /// Sélection multiple : nil = mode désactivé.
+    @State private var selection: Set<String>?
+    @State private var transfertGroupe = false
+    @State private var suppressionGroupe = false
+    @State private var programmer = false
+    @State private var infosSalon: Moteur.InfosSalon?
+    @State private var lienTelegram: String?
 
     private var c: Conversation? { moteur.conversation(cle) }
 
@@ -52,6 +60,11 @@ struct ConversationView: View {
 
     private func contenu(_ c: Conversation) -> some View {
         let base = fil(c)
+            .environment(\.openURL, OpenURLAction { u in
+                // Lien t.me vers une personne, un robot ou un canal public : proposé dans Messagerie
+                if moteur.cfg.liensTelegramIci && moteur.cfg.matrixConfigure, let n = LiensTelegram.nom(u) { lienTelegram = n; return .handled }
+                return .systemAction
+            })
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { barre(c) }
             .searchable(text: $recherche, isPresented: $rechercheOuverte, placement: .navigationBarDrawer, prompt: "Rechercher dans la discussion")
@@ -60,6 +73,7 @@ struct ConversationView: View {
             .task(id: c.cle) {
                 // Membres (suggestions de mentions @) et « en train d'écrire » reçu (rien n'est envoyé)
                 if c.estGroupe { membres = await moteur.membresGroupe(c) ?? [] }
+                infosSalon = await moteur.infosSalon(c)
                 guard c.source == .element, moteur.cfg.relaisConfigure else { return }
                 while !Task.isCancelled {
                     ecrivent = await Relais(moteur.cfg).saisie(salon: c.jid) ?? []
@@ -106,6 +120,7 @@ struct ConversationView: View {
                 }
                 .padding(.horizontal, 10)
             }
+            .safeAreaInset(edge: .top, spacing: 0) { EnteteConversation(c: c, infos: infosSalon, messages: messages) { cle in surligne = cle; withAnimation { defil.scrollTo(cle, anchor: .center) } } }
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: messages.last?.cle) { _, _ in
@@ -113,13 +128,23 @@ struct ConversationView: View {
                 else { withAnimation { defil.scrollTo("fin", anchor: .bottom) } }
             }
             .safeAreaInset(edge: .bottom) {
-                if c.source == .teams {
+                if let sel = selection {
+                    BarreSelection(nombre: sel.count, toutes: filtres.count,
+                                   copier: { copierSelection() },
+                                   transferer: { transfertGroupe = true },
+                                   supprimer: { suppressionGroupe = true },
+                                   toutSelectionner: { selection = Set(filtres.map(\.cle)) },
+                                   annuler: { selection = nil })
+                } else if c.source == .teams {
                     BarreTeams(c: c)
                 } else if c.estStatuts {
                     Text("Statuts WhatsApp : lecture seule").font(.footnote).foregroundStyle(Palette.texte2).frame(maxWidth: .infinity).padding(12).background(.bar)
                 } else {
+                    VStack(spacing: 0) {
+                    BandeauProgrammes(c: c) { t in if texte.isEmpty { texte = t } }
                     Saisie(c: c, texte: $texte, reponseA: $reponseA, enModification: $enModification, envoiEnCours: $envoiEnCours,
-                           mentions: $mentions, membres: membres, ecrivent: ecrivent) { envoyer(c) }
+                           mentions: $mentions, membres: membres, ecrivent: ecrivent, programmer: { programmer = true }) { envoyer(c) }
+                    }
                 }
             }
         }
@@ -139,7 +164,7 @@ struct ConversationView: View {
         LigneMessage(m: m, c: c, debutBloc: debutBloc, finBloc: finBloc,
                      reactions: reactions[m.cle] ?? [], maReaction: mesReactions[m.cle], votes: votes[m.cle] ?? [],
                      favori: favoris.contains(m.cle), surligne: surligne == m.cle, dernierDeMoi: m.cle == dernierMoi,
-                     actions: acts)
+                     actions: acts, selectionne: selection.map { $0.contains(m.cle) })
             .id(m.cle)
             .padding(.top, debutBloc ? 6 : 0)
     }
@@ -194,6 +219,17 @@ struct ConversationView: View {
             }
         }
         .sheet(item: $apercu) { u in ApercuFichier(url: u).ignoresSafeArea() }
+        .sheet(isPresented: $transfertGroupe) {
+            ChoixConversation(titre: "Transférer \(selectionnes.count) message\(selectionnes.count > 1 ? "s" : "") à…") { dest in
+                transfertGroupe = false
+                let l = selectionnes
+                selection = nil
+                Task { let (n, err) = await moteur.transferer(l, vers: dest); moteur.annonce = err.map { "Échec : \($0)" } ?? "\(n) transféré\(n > 1 ? "s" : "") à \(moteur.nom(dest))" }
+            }
+        }
+        .sheet(isPresented: $programmer) {
+            ProgrammerEnvoi(c: c, texte: texte) { texte = "" }
+        }
     }
 
     private func dialogues<V: View>(_ v: V, _ c: Conversation) -> some View {
@@ -206,6 +242,25 @@ struct ConversationView: View {
             }
             Button("Supprimer dans Messagerie seulement", role: .destructive) { moteur.supprimerLocalement([m.cle]); charger(c) }
         } message: { m in Text(moteur.supprimablePourTous(m, c) ? "« Pour tout le monde » le retire aussi chez vos contacts." : "Le message reste chez vos contacts et sur la messagerie.") }
+        .confirmationDialog("Supprimer \(selectionnes.count) message\(selectionnes.count > 1 ? "s" : "") ?", isPresented: $suppressionGroupe, titleVisibility: .visible) {
+            let l = selectionnes
+            if !l.isEmpty && l.allSatisfy({ moteur.supprimablePourTous($0, c) }) {
+                Button("Supprimer pour tout le monde", role: .destructive) {
+                    selection = nil
+                    Task { let (n, e) = await moteur.supprimerPourTous(l, c); moteur.annonce = e.map { "Échec : \($0)" } ?? "\(n) supprimé\(n > 1 ? "s" : "") pour tout le monde"; charger(c) }
+                }
+            }
+            Button("Supprimer dans Messagerie seulement", role: .destructive) { selection = nil; moteur.supprimerLocalement(l.map(\.cle)); charger(c) }
+        } message: { Text("« Pour tout le monde » n'est proposé que si tous les messages choisis sont à vous.") }
+        .confirmationDialog("Lien Telegram", isPresented: Binding(get: { lienTelegram != nil }, set: { if !$0 { lienTelegram = nil } }), titleVisibility: .visible, presenting: lienTelegram) { n in
+            Button("Ouvrir @\(n) dans Messagerie") {
+                Task {
+                    let (cle, msg) = await moteur.nouvelleDiscussion(.telegram, "@" + n)
+                    if let cle { moteur.aOuvrir = cle } else { moteur.annonce = msg }
+                }
+            }
+            Button("Ouvrir dans Telegram") { if let u = URL(string: "https://t.me/" + n) { ouvrirURL(u) } }
+        } message: { n in Text("La discussion avec @\(n) est ouverte par la passerelle de votre serveur. Rien n'est envoyé tant que vous n'écrivez pas.") }
         .confirmationDialog("Voter ?", isPresented: Binding(get: { sondageAVoter != nil }, set: { if !$0 { sondageAVoter = nil } }), titleVisibility: .visible) {
             if let v = sondageAVoter {
                 Button("Envoyer mon vote") { Task { if let e = await moteur.voter(v.0, c, v.1) { moteur.annonce = "Échec : \(e)" }; charger(c) } }
@@ -224,6 +279,18 @@ struct ConversationView: View {
         guard !recherche.isEmpty else { return messages }
         let q = recherche.sansAccents
         return messages.filter { $0.texte.sansAccents.contains(q) || $0.auteur.sansAccents.contains(q) }
+    }
+
+    private var selectionnes: [Message] { messages.filter { selection?.contains($0.cle) == true }.sorted { $0.date < $1.date } }
+
+    private func copierSelection() {
+        let l = selectionnes
+        let multi = Set(l.map(\.auteur)).count > 1 || l.contains(where: \.deMoi) != l.allSatisfy(\.deMoi)
+        UIPasteboard.general.string = l.map { m in
+            multi || l.count > 1 ? "[\(Dates.heure(m.date))] \(m.deMoi ? "Vous" : m.auteur) : \(m.texteUtile)" : m.texteUtile
+        }.joined(separator: "\n")
+        moteur.annonce = "\(l.count) message\(l.count > 1 ? "s" : "") copié\(l.count > 1 ? "s" : "")"
+        selection = nil
     }
 
     private func charger(_ c: Conversation) {
@@ -269,8 +336,69 @@ struct ConversationView: View {
             favori: { m in moteur.archive.definirFavori(m, !favoris.contains(m.cle)); favoris = moteur.archive.clesFavoris(c.cle) },
             voirReactions: { m, r in auteursReaction = (m, r) },
             voter: { m, choix in sondageAVoter = (m, choix) },
-            ouvrir: { u in apercu = u }
+            ouvrir: { u in apercu = u },
+            selectionner: { m in
+                var s = selection ?? []
+                if s.contains(m.cle) { s.remove(m.cle) } else { s.insert(m.cle) }
+                selection = s
+            }
         )
+    }
+}
+
+/// Haut de la conversation : « Aussi sur » (même personne ailleurs), message épinglé, messages éphémères.
+struct EnteteConversation: View {
+    @Environment(Moteur.self) private var moteur
+    let c: Conversation
+    let infos: Moteur.InfosSalon?
+    let messages: [Message]
+    let allerA: (String) -> Void
+
+    var body: some View {
+        let autres = moteur.autresComptes(c)
+        let epingle = infos?.epingles.last.flatMap { cle in messages.first { $0.cle == cle } }
+        if !autres.isEmpty || epingle != nil || infos?.ephemereMs != nil {
+            VStack(alignment: .leading, spacing: 6) {
+                if !autres.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            Text("Aussi sur").font(.caption).foregroundStyle(Palette.texte2)
+                            ForEach(autres.prefix(5)) { a in
+                                Button { moteur.aOuvrir = a.cle } label: {
+                                    HStack(spacing: 4) { LogoSource(source: a.source, taille: 14); Text(moteur.libelleSource(a)).font(.caption.weight(.semibold)) }
+                                        .padding(.horizontal, 8).frame(minHeight: 30).background(Capsule().fill(Palette.carte)).overlay(Capsule().stroke(Palette.bordure))
+                                }
+                                .buttonStyle(.plain)
+                                .contextMenu { Button("Ce n'est pas la même personne", systemImage: "person.crop.circle.badge.xmark") { moteur.separerContact(a) } }
+                                .accessibilityLabel("Ouvrir sur \(moteur.libelleSource(a))")
+                            }
+                        }
+                    }
+                }
+                if let e = epingle {
+                    Button { allerA(e.cle) } label: {
+                        Label { Text(apercuMessage(e)).lineLimit(1) } icon: { Image(systemName: "pin.fill") }
+                            .font(.caption).foregroundStyle(Palette.texte).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.plain).accessibilityLabel("Message épinglé : " + apercuMessage(e))
+                }
+                if let d = infos?.ephemereMs {
+                    Label("Messages éphémères : " + Self.duree(d) + (infos?.apresLecture == true ? " après lecture" : ""), systemImage: "timer")
+                        .font(.caption).foregroundStyle(Palette.texte2)
+                }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.bar)
+        }
+    }
+
+    static func duree(_ ms: Int64) -> String {
+        let s = ms / 1000
+        if s >= 86_400 * 7 && s % (86_400 * 7) == 0 { let n = s / (86_400 * 7); return "\(n) semaine\(n > 1 ? "s" : "")" }
+        if s >= 86_400 { let n = s / 86_400; return "\(n) jour\(n > 1 ? "s" : "")" }
+        if s >= 3600 { let n = s / 3600; return "\(n) h" }
+        return "\(max(1, s / 60)) min"
     }
 }
 
@@ -301,6 +429,45 @@ struct ActionsMessage {
     let voirReactions: (Message, [Reaction]) -> Void
     let voter: (Message, [String]) -> Void
     let ouvrir: (URL) -> Void
+    let selectionner: (Message) -> Void
+}
+
+/// Barre du bas en sélection multiple : Copier, Transférer, Supprimer (toujours après confirmation).
+struct BarreSelection: View {
+    let nombre: Int
+    let toutes: Int
+    let copier: () -> Void
+    let transferer: () -> Void
+    let supprimer: () -> Void
+    let toutSelectionner: () -> Void
+    let annuler: () -> Void
+
+    var body: some View {
+        VStack(spacing: 6) {
+            HStack {
+                Button("Annuler", action: annuler).accessibilityIdentifier("annuler-selection")
+                Spacer()
+                Text("\(nombre) sélectionné\(nombre > 1 ? "s" : "")").font(.subheadline.weight(.semibold))
+                Spacer()
+                Button(nombre < toutes ? "Tout" : "", action: toutSelectionner).disabled(nombre >= toutes)
+            }
+            HStack(spacing: 0) {
+                bouton("Copier", "doc.on.doc", copier)
+                bouton("Transférer", "arrowshape.turn.up.right", transferer)
+                bouton("Supprimer", "trash", supprimer, role: .destructive)
+            }
+            .disabled(nombre == 0)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .background(.bar)
+    }
+
+    private func bouton(_ t: String, _ i: String, _ a: @escaping () -> Void, role: ButtonRole? = nil) -> some View {
+        Button(role: role, action: a) {
+            VStack(spacing: 2) { Image(systemName: i).font(.title3); Text(t).font(.caption) }.frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .accessibilityIdentifier("selection-" + t.lowercased())
+    }
 }
 
 // MARK: Bulle
@@ -318,6 +485,8 @@ struct LigneMessage: View {
     let surligne: Bool
     let dernierDeMoi: Bool
     let actions: ActionsMessage
+    /// nil hors sélection multiple ; sinon : ce message est-il choisi ?
+    var selectionne: Bool? = nil
     @State private var traduction: String?
 
     static let rapides = ["👍", "❤️", "😂", "😮", "😢", "🙏"]
@@ -327,6 +496,10 @@ struct LigneMessage: View {
             Text(m.texte).font(.caption).foregroundStyle(Palette.texte2).multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.vertical, 4)
         } else {
             HStack(alignment: .bottom, spacing: 6) {
+                if let s = selectionne {
+                    Image(systemName: s ? "checkmark.circle.fill" : "circle").font(.title3)
+                        .foregroundStyle(s ? Palette.accent : Palette.texte2).frame(width: 28).padding(.bottom, 8)
+                }
                 if m.deMoi { Spacer(minLength: 48) }
                 VStack(alignment: m.deMoi ? .trailing : .leading, spacing: 2) {
                     if c.estGroupe && !m.deMoi && debutBloc {
@@ -353,6 +526,16 @@ struct LigneMessage: View {
                     }
                 }
                 if !m.deMoi { Spacer(minLength: 48) }
+            }
+            .overlay {
+                // En sélection multiple, tout appui sur la ligne coche / décoche
+                if let s = selectionne {
+                    Color.white.opacity(0.001).contentShape(Rectangle())
+                        .onTapGesture { actions.selectionner(m) }
+                        .accessibilityElement().accessibilityLabel((s ? "Sélectionné : " : "") + apercuMessage(m))
+                        .accessibilityAddTraits(s ? [.isButton, .isSelected] : .isButton)
+                        .accessibilityIdentifier("choisir-message")
+                }
             }
         }
     }
@@ -435,6 +618,7 @@ struct LigneMessage: View {
         if m.type == "audio" && moteur.transcriptions[m.cle] == nil {
             Button("Transcrire", systemImage: "text.bubble") { transcrireAvecAutorisation() }
         }
+        Button("Sélectionner plusieurs…", systemImage: "checkmark.circle") { actions.selectionner(m) }
         Button("Supprimer…", systemImage: "trash", role: .destructive) { actions.supprimer(m) }
     }
 
@@ -524,6 +708,11 @@ struct ContenuMessage: View {
             Text(MiseEnForme.affichage(h)).foregroundStyle(couleurTexte).tint(m.deMoi ? .white : Palette.accent).textSelection(.enabled)
         } else {
             Text(liens(m.texte)).foregroundStyle(couleurTexte).tint(m.deMoi ? .white : Palette.accent).textSelection(.enabled)
+        }
+        if m.type == "texte", let u = ApercusLiens.premierLien(m.texte) {
+            // Aperçu automatique seulement si vous avez déjà écrit dans la conversation (contact connu)
+            ApercuLien(url: u, automatique: m.deMoi || c.messages.contains(where: \.deMoi) || moteur.archive.aEcritDans(c.cle),
+                       couleurTexte: couleurTexte, fond: m.deMoi ? Color.white.opacity(0.15) : Palette.fond)
         }
     }
 
@@ -683,6 +872,7 @@ struct Saisie: View {
     @Binding var mentions: [String: String]
     let membres: [Moteur.Membre]
     let ecrivent: [String]
+    var programmer: () -> Void = {}
     let envoyer: () -> Void
     @State private var camera = false
 
@@ -690,6 +880,7 @@ struct Saisie: View {
     @State private var photos: [PhotosPickerItem] = []
     @State private var choixPhotos = false
     @State private var choixFichier = false
+    @State private var choixContact = false
     @State private var pieceJointe: PieceJointe?
     @State private var iaEnCours = false
     @State private var propositions: [String] = []
@@ -788,10 +979,14 @@ struct Saisie: View {
                                 Button { camera = true } label: { Label("Prendre une photo", systemImage: "camera") }
                             }
                             Button { choixFichier = true } label: { Label("Fichier", systemImage: "doc") }
+                            Button { choixContact = true } label: { Label("Contact", systemImage: "person.crop.circle") }
                             if UIPasteboard.general.hasImages { Button { collerImage() } label: { Label("Coller l'image copiée", systemImage: "doc.on.clipboard") } }
                         }
                         if MiseEnForme.possible(c.source) { Button { barreForme.toggle() } label: { Label("Mise en forme", systemImage: "textformat") } }
                         Menu { ForEach(moteur.cfg.reponsesRapides, id: \.self) { r in Button(r) { texte = r } } } label: { Label("Réponses rapides", systemImage: "bolt") }
+                        if enModification == nil {
+                            Button { programmer() } label: { Label("Programmer l'envoi…", systemImage: "clock") }
+                        }
                         if moteur.cfg.ollamaConfigure {
                             Button { proposer() } label: { Label("Réponses proposées par l'IA", systemImage: "sparkles") }
                         }
@@ -842,6 +1037,16 @@ struct Saisie: View {
         }
         .photosPicker(isPresented: $choixPhotos, selection: $photos, maxSelectionCount: 1, matching: .any(of: [.images, .videos]))
         .onChange(of: photos) { _, l in if let p = l.first { charger(p) }; photos = [] }
+        .sheet(isPresented: $choixContact) {
+            ChoixContact(choisi: { ct in
+                choixContact = false
+                guard let d = try? CNContactVCardSerialization.data(with: [ct]) else { moteur.annonce = "Contact illisible"; return }
+                let nom = CNContactFormatter.string(from: ct, style: .fullName) ?? "Contact"
+                pieceJointe = PieceJointe(donnees: d, mime: "text/vcard", nom: nom.replacingOccurrences(of: "/", with: "-") + ".vcf", apercu: nil)
+            }, annule: { choixContact = false })
+            .ignoresSafeArea()
+        }
+        .task(id: (moteur.fichiersPartages[c.cle]?.count ?? 0) * 2 + (pieceJointe == nil ? 1 : 0)) { prendrePartage() }
         .fileImporter(isPresented: $choixFichier, allowedContentTypes: [.item]) { r in
             guard case .success(let u) = r else { return }
             let acces = u.startAccessingSecurityScopedResource(); defer { if acces { u.stopAccessingSecurityScopedResource() } }
@@ -880,6 +1085,18 @@ struct Saisie: View {
                 pieceJointe = PieceJointe(donnees: jpg, mime: "image/jpeg", nom: "photo.jpg", apercu: r, largeur: Int(r.size.width * r.scale), hauteur: Int(r.size.height * r.scale))
             }
         }
+    }
+
+    /// Fichier reçu par le menu Partager : affiché en aperçu, envoyé seulement sur appui.
+    private func prendrePartage() {
+        guard pieceJointe == nil, let u = moteur.prendreFichierPartage(c.cle) else { return }
+        defer { try? FileManager.default.removeItem(at: u) }
+        guard let d = try? Data(contentsOf: u), d.count <= 50_000_000 else { moteur.annonce = "Fichier partagé illisible ou trop gros (50 Mo maximum)"; return }
+        let mime = UTType(filenameExtension: u.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+        let nom = String(u.lastPathComponent.drop(while: { $0 != "-" }).dropFirst())
+        let img = mime.hasPrefix("image/") ? UIImage(data: d) : nil
+        pieceJointe = PieceJointe(donnees: d, mime: mime, nom: nom.isEmpty ? u.lastPathComponent : nom, apercu: img,
+                                  largeur: img.map { Int($0.size.width * $0.scale) }, hauteur: img.map { Int($0.size.height * $0.scale) })
     }
 
     private func collerImage() {
@@ -966,13 +1183,15 @@ struct ChoixConversation: View {
     @Environment(Moteur.self) private var moteur
     @Environment(\.dismiss) private var fermer
     let titre: String
+    /// false : choix simple, sans envoi (menu Partager : le brouillon est seulement préparé).
+    var confirmer = true
     let choisir: (Conversation) -> Void
     @State private var q = ""
     @State private var choisie: Conversation?
     var body: some View {
         NavigationStack {
             List(moteur.conversations.filter { $0.source != .teams && !$0.estStatuts && (q.isEmpty || moteur.nom($0).sansAccents.contains(q.sansAccents)) }) { c in
-                Button { choisie = c } label: {
+                Button { if confirmer { choisie = c } else { choisir(c); fermer() } } label: {
                     HStack { Avatar(c: c, taille: 36); Text(moteur.nom(c)).foregroundStyle(Palette.texte); Spacer(); Text(moteur.libelleSource(c)).font(.caption).foregroundStyle(c.source.couleur) }
                 }
             }

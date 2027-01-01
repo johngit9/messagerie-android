@@ -72,6 +72,10 @@ final class Config: @unchecked Sendable {
     var notifications: Bool { get { bool("notifications", true) } set { p.set(newValue, forKey: "notifications") } }
     /// Transmettre vos émoticônes aux contacts (sinon elles restent sur cet iPhone).
     var envoyerReactions: Bool { get { bool("reactions", true) } set { p.set(newValue, forKey: "reactions") } }
+    /// Noms du carnet d'adresses à la place des numéros (lecture seule, sur l'iPhone).
+    /// Liens t.me touchés dans un message : ouverts dans Messagerie (par la passerelle) plutôt que dans Telegram.
+    var liensTelegramIci: Bool { get { bool("liensTelegramIci", true) } set { p.set(newValue, forKey: "liensTelegramIci") } }
+    var carnet: Bool { get { bool("carnet", true) } set { p.set(newValue, forKey: "carnet") } }
     var synchroArrierePlan: Bool { get { bool("synchroFond", true) } set { p.set(newValue, forKey: "synchroFond") } }
     var tailleTexte: Int { get { int("tailleTexte", 100) } set { p.set(newValue, forKey: "tailleTexte") } }
     /// Notifications par messagerie : "tous", "attendue" (réponse attendue), "aucun".
@@ -139,6 +143,8 @@ final class Config: @unchecked Sendable {
     var verifierMaj: Bool { get { bool("verifierMaj", true) } set { p.set(newValue, forKey: "verifierMaj") } }
     /// Fiche contact : nom choisi par vous pour une conversation.
     var nomsPerso: [String: String] { get { carte("nomsPerso") } set { ecrireCarte("nomsPerso", newValue) } }
+    /// Fiche contact unifiée : liens choisis à la main (conversation → personne, ou « seul:… » pour séparer).
+    var liensContacts: [String: String] { get { carte("liensContacts") } set { ecrireCarte("liensContacts", newValue) } }
 
     /// Historique des fichiers importés.
     struct Import: Identifiable, Hashable { let nom: String; let date: Int64; let faits: String; let contenu: String; var id: Int64 { date } }

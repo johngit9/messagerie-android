@@ -246,6 +246,32 @@ enum Notifications {
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: c, trigger: nil))
     }
 
+    /// Appel reçu : le toucher ouvre l'appli officielle (Messagerie ne prend pas les appels).
+    static func appel(id: String, titre: String, texte: String, appli: URL, cle: String) {
+        let c = UNMutableNotificationContent()
+        c.title = titre
+        c.body = texte
+        c.sound = .default
+        c.interruptionLevel = .timeSensitive
+        c.userInfo = ["cle": cle, "appli": appli.absoluteString]
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: c, trigger: nil))
+    }
+
+    /// Rappel d'un message programmé (retiré dès que l'appli l'a envoyé).
+    static func rappelProgramme(id: String, conv: String, nom: String, texte: String, quand: Date) {
+        let c = UNMutableNotificationContent()
+        c.title = "Message programmé pour \(nom)"
+        c.body = "Touchez pour l'envoyer : « \(texte.prefix(120)) »"
+        c.sound = .default
+        c.userInfo = ["cle": conv]
+        let d = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: quand)
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "prog" + id, content: c, trigger: UNCalendarNotificationTrigger(dateMatching: d, repeats: false)))
+    }
+    static func retirerRappel(_ id: String) {
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["prog" + id])
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["prog" + id])
+    }
+
     static func pastille(_ n: Int) {
         UNUserNotificationCenter.current().setBadgeCount(n)
     }

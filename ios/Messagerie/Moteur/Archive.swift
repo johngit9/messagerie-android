@@ -123,13 +123,31 @@ final class Archive: @unchecked Sendable {
         exec("CREATE INDEX IF NOT EXISTS votes_sondage ON votes(sondage)")
         exec("CREATE TABLE IF NOT EXISTS transcriptions (cle TEXT PRIMARY KEY, texte TEXT NOT NULL)")
         exec("CREATE TABLE IF NOT EXISTS supprimes (cle TEXT PRIMARY KEY, jusqua INTEGER NOT NULL DEFAULT 0)")
+        exec("CREATE TABLE IF NOT EXISTS programmes (id TEXT PRIMARY KEY, conv TEXT NOT NULL, texte TEXT NOT NULL, quand INTEGER NOT NULL, erreur TEXT)")
     }
+
+    /// Avez-vous déjà écrit dans cette conversation ? (aperçu automatique des liens)
+    func aEcritDans(_ conv: String) -> Bool {
+        !lignes("SELECT 1 FROM messages WHERE conv = ? AND de_moi = 1 LIMIT 1", [.t(conv)]).isEmpty
+    }
+
+    // MARK: Messages programmés
+
+    struct Programme: Identifiable, Hashable { let id: String; let conv: String; let texte: String; let quand: Int64; let erreur: String? }
+    func programmes(_ conv: String? = nil) -> [Programme] {
+        let l = conv.map { lignes("SELECT * FROM programmes WHERE conv = ? ORDER BY quand", [.t($0)]) } ?? lignes("SELECT * FROM programmes ORDER BY quand")
+        return l.map { Programme(id: $0.s("id") ?? "", conv: $0.s("conv") ?? "", texte: $0.s("texte") ?? "", quand: $0.l("quand"), erreur: $0.s("erreur")?.nonVide) }
+    }
+    func programmer(_ p: Programme) {
+        exec("INSERT OR REPLACE INTO programmes (id, conv, texte, quand, erreur) VALUES (?,?,?,?,?)", [.t(p.id), .t(p.conv), .t(p.texte), .i(p.quand), p.erreur.map { .t($0) } ?? .t("")])
+    }
+    func oublierProgramme(_ id: String) { exec("DELETE FROM programmes WHERE id = ?", [.t(id)]) }
 
     /// Efface toute l'archive (Réglages > Effacer les données de cet iPhone).
     func toutEffacer() {
         transaction {
             for t in ["conversations", "messages", "recherche", "curseurs", "etats", "syntheses", "reactions", "mes_reactions",
-                      "avatars", "brouillons", "favoris", "votes", "transcriptions", "supprimes"] { exec("DELETE FROM \(t)") }
+                      "avatars", "brouillons", "favoris", "votes", "transcriptions", "supprimes", "programmes"] { exec("DELETE FROM \(t)") }
         }
         cacheEffaces = nil
     }
