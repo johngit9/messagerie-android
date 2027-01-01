@@ -508,8 +508,8 @@ struct StatistiquesView: View {
         List {
             Section("Conversations et messages gardés") {
                 ForEach(Source.allCases) { s in
-                    if let (convs, msgs) = moteur.statistiques[s], convs > 0 {
-                        HStack { LogoSource(source: s, taille: 24); Text(s.libelle); Spacer(); Text("\(convs) · \(msgs) msg").foregroundStyle(Palette.texte2).font(.footnote) }
+                    if let st = moteur.statistiques[s], st.0 > 0 {
+                        HStack { LogoSource(source: s, taille: 24); Text(s.libelle); Spacer(); Text("\(st.0) · \(st.1) msg").foregroundStyle(Palette.texte2).font(.footnote) }
                     }
                 }
             }

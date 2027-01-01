@@ -265,7 +265,7 @@ final class Moteur {
         sources[.element] = await element
         sources[.teams] = await teams
         if cfg.relaisConfigure {
-            if let (_, l) = try? await Relais(cfg).lus() { appliquerLectures(l) }
+            if let r = try? await Relais(cfg).lus() { appliquerLectures(r.1) }
             await rafraichirInvitations()
             if let e = try? await Relais(cfg).passerelles() { etatsServeur = e }
         }
@@ -605,7 +605,8 @@ final class Moteur {
     }
     func traduire(_ m: Message) async -> String? {
         guard cfg.ollamaConfigure else { return nil }
-        guard let (t, langue) = await Ollama(cfg: cfg).traduire(m.texte) else { return nil }
+        guard let tl = await Ollama(cfg: cfg).traduire(m.texte) else { return nil }
+        let (t, langue) = tl
         let r = langue.isEmpty ? t : "\(t)\n— traduit de l'\(langue.lowercased())"
         traductions[m.cle] = r
         return r
@@ -950,7 +951,8 @@ final class Moteur {
 
     /// Envoie une commande au robot de VOTRE serveur (rien n'est envoyé au contact) et attend sa réponse.
     private func commandeRobot(_ m: Matrix, _ s: Source, _ commande: String) async -> (salon: String?, texte: String?)? {
-        guard let (robot, gestion) = await salonRobot(m, s) else { return nil }
+        guard let rg = await salonRobot(m, s) else { return nil }
+        let (robot, gestion) = rg
         let depuis = maintenantMs()
         guard (try? await m.envoyerEvenement(salon: gestion, type: "m.room.message", contenu: ["msgtype": "m.text", "body": commande])) != nil else { return nil }
         for _ in 0..<15 {

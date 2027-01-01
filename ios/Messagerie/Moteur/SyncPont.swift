@@ -302,7 +302,7 @@ final class SyncPont: @unchecked Sendable {
 
     /// Nom d'un expéditeur absent de la liste des membres : son profil sur le serveur (retenté après une heure).
     private func nomRetrouve(_ id: String) async -> String? {
-        if let (nom, date) = memoire.nom(id), !nom.isEmpty || Date().timeIntervalSince(date) < 3600 { return nom.nonVide }
+        if let nd = memoire.nom(id), !nd.0.isEmpty || Date().timeIntervalSince(nd.1) < 3600 { return nd.0.nonVide }
         let nom = (try? await m.get("/_matrix/client/v3/profile/\(Http.enc(id))/displayname"))?.s("displayname")
             .replacingOccurrences(of: " (WA)", with: "").trimmingCharacters(in: .whitespaces)
         let ok = (nom?.isEmpty == false && nom != "null" && !(nom?.hasPrefix("@") ?? true)) ? nom : nil

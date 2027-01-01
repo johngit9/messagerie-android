@@ -91,8 +91,8 @@ final class Spam: @unchecked Sendable {
             score += 15; raisons.append("adresse en .\(d.components(separatedBy: ".").last ?? ""), souvent utilisée par les arnaques")
         }
         for d in domaines {
-            if let (marque, _) = Spam.marques.first(where: { (m, off) in d.contains(m) && !off.contains { d == $0 || d.hasSuffix("." + $0) } }) {
-                score += 35; raisons.append("« \(d) » imite \(marque.trimmingCharacters(in: CharacterSet(charactersIn: "-"))) sans être son site officiel"); break
+            if let marque = Spam.marques.first(where: { e in d.contains(e.0) && !e.1.contains { d == $0 || d.hasSuffix("." + $0) } }) {
+                score += 35; raisons.append("« \(d) » imite \(marque.0.trimmingCharacters(in: CharacterSet(charactersIn: "-"))) sans être son site officiel"); break
             }
         }
         let officiels = Set(Spam.marques.flatMap(\.1))

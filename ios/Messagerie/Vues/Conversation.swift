@@ -157,8 +157,8 @@ struct ConversationView: View {
             Button("Supprimer dans Messagerie seulement", role: .destructive) { moteur.supprimerLocalement([m.cle]); charger(c) }
         } message: { m in Text(moteur.supprimablePourTous(m, c) ? "« Pour tout le monde » le retire aussi chez vos contacts." : "Le message reste chez vos contacts et sur la messagerie.") }
         .confirmationDialog("Voter ?", isPresented: Binding(get: { sondageAVoter != nil }, set: { if !$0 { sondageAVoter = nil } }), titleVisibility: .visible) {
-            if let (m, choix) = sondageAVoter {
-                Button("Envoyer mon vote") { Task { if let e = await moteur.voter(m, c, choix) { moteur.annonce = "Échec : \(e)" }; charger(c) } }
+            if let v = sondageAVoter {
+                Button("Envoyer mon vote") { Task { if let e = await moteur.voter(v.0, c, v.1) { moteur.annonce = "Échec : \(e)" }; charger(c) } }
             }
         } message: { Text("Votre vote sera visible des autres membres.") }
         .sheet(item: Binding(get: { auteursReaction.map { AuteursId(m: $0.0, r: $0.1) } }, set: { if $0 == nil { auteursReaction = nil } })) { a in
@@ -289,10 +289,10 @@ struct LigneMessage: View {
                     if !tout.isEmpty {
                         Button { actions.voirReactions(m, reactions) } label: {
                             HStack(spacing: 3) {
-                                ForEach(tout, id: \.0) { e, n, moi in
-                                    Text(n > 1 ? "\(e) \(n)" : e).font(.footnote)
+                                ForEach(tout, id: \.0) { t in
+                                    Text(t.1 > 1 ? "\(t.0) \(t.1)" : t.0).font(.footnote)
                                         .padding(.horizontal, 6).padding(.vertical, 2)
-                                        .background(Capsule().fill(moi ? Palette.accent.opacity(0.18) : Palette.carte))
+                                        .background(Capsule().fill(t.2 ? Palette.accent.opacity(0.18) : Palette.carte))
                                         .overlay(Capsule().stroke(Palette.bordure))
                                 }
                             }
@@ -794,8 +794,8 @@ struct Saisie: View {
     }
 
     private func finirVocal() {
-        guard let (f, d) = enregistreur.arreter(garder: true), let data = try? Data(contentsOf: f) else { return }
-        pieceJointe = PieceJointe(donnees: data, mime: "audio/mp4", nom: "Message vocal.m4a", apercu: nil, dureeMs: d, vocal: true)
+        guard let r = enregistreur.arreter(garder: true), let data = try? Data(contentsOf: r.0) else { return }
+        pieceJointe = PieceJointe(donnees: data, mime: "audio/mp4", nom: "Message vocal.m4a", apercu: nil, dureeMs: r.1, vocal: true)
     }
 
     private func envoyerPieceJointe(_ pj: PieceJointe) {
