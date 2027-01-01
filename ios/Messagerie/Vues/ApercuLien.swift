@@ -30,7 +30,7 @@ struct ApercuLien: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Aperçu du lien : " + (a.titre ?? url.host() ?? ""))
-            } else if !automatique || echec {
+            } else if !automatique || echec || chargement {
                 Button { Task { await charger() } } label: {
                     HStack(spacing: 6) {
                         Text(url.host() ?? "").font(.caption.weight(.bold))
