@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key><string>fr</string>
+	<key>CFBundleDisplayName</key><string>Messagerie</string>
+	<key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+	<key>CFBundleName</key><string>$(PRODUCT_NAME)</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
+	<key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>LSRequiresIPhoneOS</key><true/>
+	<key>ITSAppUsesNonExemptEncryption</key><false/>
+	<key>UILaunchScreen</key><dict><key>UIColorName</key><string></string></dict>
+	<key>UIApplicationSceneManifest</key>
+	<dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
+	<key>UISupportedInterfaceOrientations</key>
+	<array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
+	<key>UISupportedInterfaceOrientations~ipad</key>
+	<array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationPortraitUpsideDown</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key><true/>
+		<key>NSAllowsLocalNetworking</key><true/>
+	</dict>
+	<key>NSLocalNetworkUsageDescription</key><string>Messagerie se connecte à votre serveur (Matrix, relais Element, Teams, Ollama) sur votre réseau local ou Tailscale.</string>
+	<key>NSMicrophoneUsageDescription</key><string>Le micro sert à enregistrer les messages vocaux que vous envoyez.</string>
+	<key>NSSpeechRecognitionUsageDescription</key><string>La reconnaissance vocale transcrit en texte les messages vocaux reçus, sur l'iPhone.</string>
+	<key>NSContactsUsageDescription</key><string>Les noms de vos contacts remplacent les numéros affichés dans Messagerie. Rien ne quitte votre iPhone.</string>
+	<key>NSCameraUsageDescription</key><string>La caméra sert à prendre des photos à envoyer et à scanner le QR code de connexion d'un autre appareil.</string>
+	<key>NSPhotoLibraryUsageDescription</key><string>Vos photos servent à choisir les images et vidéos à envoyer.</string>
+	<key>UIBackgroundModes</key><array><string>fetch</string><string>processing</string></array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key><array><string>fr.messagerie.unifiee.actualiser</string></array>
+	<key>CFBundleURLTypes</key>
+	<array><dict><key>CFBundleURLName</key><string>fr.messagerie.unifiee</string><key>CFBundleURLSchemes</key><array><string>messagerie</string></array></dict></array>
+	<key>LSApplicationQueriesSchemes</key>
+	<array><string>whatsapp</string><string>tg</string><string>sgnl</string><string>linkedin</string><string>element</string><string>msteams</string><string>sms</string></array>
+</dict>
+</plist>

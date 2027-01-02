@@ -1,0 +1,7 @@
+Messagerie.xcodeproj/
+build/
+build-ipa/
+*.xcresult
+captures/
+Payload/
+*.ipa
